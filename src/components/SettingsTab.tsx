@@ -210,6 +210,11 @@ export function SettingsTab({
 
                     <div className="min-w-0 flex-1">
                       <p className="text-lg font-extrabold text-slate-900 leading-snug">{med.name}</p>
+                      {med.officialName && med.officialName !== med.name && (
+                        <p className="text-xs font-medium text-slate-500 mt-0.5 truncate">
+                          正宗藥名：{med.officialName}
+                        </p>
+                      )}
                       <p className="text-sm font-bold text-teal-800 mt-0.5">
                         劑量：{med.dosage} · 每日 {med.timesPerDay} 次
                       </p>

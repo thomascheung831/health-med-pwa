@@ -455,6 +455,10 @@ export function playReminderChime(): void {
   }
 }
 
+export function getMedDisplayName(med: Medication): string {
+  return med.name?.trim() || med.officialName?.trim() || '未命名藥物';
+}
+
 /**
  * 匯出 CSV（附帶 UTF-8 BOM 確保 Excel 正常顯示繁體中文）
  */
@@ -496,7 +500,7 @@ export function exportHealthCSV(
 
   lines.push('');
   lines.push('=== 食藥打卡紀錄 ===');
-  lines.push(['日期', '預定時間', '次序', '藥物名稱', '劑量', '實際食藥時間', '備註'].join(','));
+  lines.push(['日期', '預定時間', '次序', '簡易稱呼', '正宗藥名', '劑量', '實際食藥時間', '備註'].join(','));
   const sortedLogs = [...medLogs].sort(
     (a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime()
   );
@@ -508,6 +512,7 @@ export function exportHealthCSV(
         escape(log.scheduledTime || '--:--'),
         escape(`第 ${(log.doseIndex ?? 0) + 1} 次`),
         escape(med?.name ?? '已刪除藥物'),
+        escape(med?.officialName ?? ''),
         escape(med?.dosage ?? ''),
         escape(formatTimeHHMM(log.takenAt)),
         escape(log.note),

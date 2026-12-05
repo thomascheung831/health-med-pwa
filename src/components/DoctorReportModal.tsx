@@ -162,7 +162,14 @@ export function DoctorReportModal({
                       </div>
                     )}
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-slate-900">{m.name}</p>
+                      <p className="font-bold text-slate-900">
+                        {m.name}
+                        {m.officialName && m.officialName !== m.name && (
+                          <span className="ml-2 text-sm font-medium text-slate-600">
+                            （{m.officialName}）
+                          </span>
+                        )}
+                      </p>
                       <p className="text-sm text-slate-700">
                         劑量：{m.dosage} · 每日 {m.timesPerDay} 次（{m.doseTimes.join('、')}）
                       </p>

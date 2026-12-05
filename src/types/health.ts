@@ -1,6 +1,9 @@
 export interface Medication {
   id: string;
+  /** 簡易稱呼（長輩易認，例如：血壓藥、胃藥、白色細粒） */
   name: string;
+  /** 正宗藥名／學名（選填，覆診俾醫生睇，例如：Amlodipine 5mg） */
+  officialName?: string;
   dosage: string;
   /** 每次服用數量（數值，用於計算總存量，例如 0.5、1、1.5、2） */
   quantityPerDose?: number;

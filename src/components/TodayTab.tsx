@@ -694,6 +694,11 @@ export function TodayTab({
                                 第 {slot.doseIndex + 1} / {med.doseTimes.length} 次
                               </span>
                             </div>
+                            {med.officialName && med.officialName !== med.name && (
+                              <p className="text-xs font-medium text-slate-500 mt-0.5 truncate">
+                                正宗藥名：{med.officialName}
+                              </p>
+                            )}
                             <p className="text-sm font-semibold text-teal-800 mt-0.5">
                               劑量：{med.dosage}
                             </p>
@@ -840,6 +845,11 @@ export function TodayTab({
                               {med.name}
                             </h3>
                           </div>
+                          {med.officialName && med.officialName !== med.name && (
+                            <p className="text-xs font-medium text-slate-500 mt-0.5 truncate">
+                              正宗藥名：{med.officialName}
+                            </p>
+                          )}
                           <p className="text-sm font-semibold text-teal-800 mt-0.5">
                             劑量：{med.dosage} · 每日 {totalCount} 次
                           </p>

@@ -33,6 +33,16 @@ interface MedicationFormModalProps {
   onClose: () => void;
 }
 
+const NICKNAME_PRESETS = [
+  '血壓藥',
+  '糖尿藥',
+  '膽固醇藥',
+  '心臟藥',
+  '胃藥',
+  '止痛藥',
+  '通便藥',
+  '維他命',
+];
 const DOSAGE_OPTIONS = [
   '半粒',
   '1 粒',
@@ -59,6 +69,7 @@ export function MedicationFormModal({
   onClose,
 }: MedicationFormModalProps) {
   const [name, setName] = useState(initialMed?.name ?? '');
+  const [officialName, setOfficialName] = useState(initialMed?.officialName ?? '');
   const initialDosage = initialMed?.dosage ?? '1 粒';
   const [dosage, setDosage] = useState(initialDosage);
   const [isCustomDosage, setIsCustomDosage] = useState(
@@ -90,6 +101,7 @@ export function MedicationFormModal({
   const [photoLoadingTarget, setPhotoLoadingTarget] = useState<'pill' | 'label' | null>(null);
 
   // Local OCR Scanner states
+  const [filterColoredPen, setFilterColoredPen] = useState(true);
   const [isScanningOCR, setIsScanningOCR] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [scanBanner, setScanBanner] = useState<string>('');
@@ -161,9 +173,9 @@ export function MedicationFormModal({
 
   const applyParsedResult = (res: ParsedLabelResult) => {
     const filledFields: string[] = [];
-    if (res.name) {
-      setName(res.name);
-      filledFields.push('藥名');
+    if (res.officialName) {
+      setOfficialName(res.officialName);
+      filledFields.push('正宗藥名');
     }
     if (res.dosage) {
       setDosage(res.dosage);
@@ -213,7 +225,11 @@ export function MedicationFormModal({
     setError('');
     setScanBanner('');
     try {
-      const result = await scanLabelWithLocalOCR(labelPhotoDataUrl, setOcrProgress);
+      const result = await scanLabelWithLocalOCR(
+        labelPhotoDataUrl,
+        setOcrProgress,
+        filterColoredPen
+      );
       applyParsedResult(result);
     } catch (err) {
       setError(
@@ -229,8 +245,10 @@ export function MedicationFormModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      setError('請輸入藥物名稱');
+    const cleanName = name.trim();
+    const cleanOfficial = officialName.trim();
+    if (!cleanName && !cleanOfficial) {
+      setError('請輸入簡易稱呼（例如：血壓藥）或正宗藥名');
       return;
     }
     if (!dosage.trim()) {
@@ -245,7 +263,8 @@ export function MedicationFormModal({
 
     const med: Medication = {
       id: initialMed?.id ?? generateId('med'),
-      name: name.trim(),
+      name: cleanName || cleanOfficial,
+      officialName: cleanOfficial || undefined,
       dosage: dosage.trim(),
       quantityPerDose: parseDosageQuantity(dosage),
       totalQuantity: validTotal,
@@ -437,9 +456,21 @@ export function MedicationFormModal({
               </div>
             </div>
 
-            {/* Auto-read Button (Free Local OCR) */}
+            {/* Auto-read Button (Free Local OCR with Colored-Pen Filter) */}
             {labelPhotoDataUrl && (
               <div className="space-y-2.5 pt-1 border-t border-indigo-200">
+                <label className="flex items-center gap-2.5 rounded-xl bg-white/80 px-3 py-2 border border-indigo-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={filterColoredPen}
+                    onChange={(e) => setFilterColoredPen(e.target.checked)}
+                    className="h-5 w-5 rounded accent-teal-700"
+                  />
+                  <span className="text-xs font-bold text-indigo-950 leading-snug">
+                    自動濾走藍／紅原子筆手寫字跡（減少藥袋手寫筆記干擾辨識）
+                  </span>
+                </label>
+
                 <button
                   type="button"
                   disabled={isScanningOCR}
@@ -479,17 +510,53 @@ export function MedicationFormModal({
             )}
           </div>
 
-          {/* Medication Name */}
-          <div>
-            <label className="block font-bold text-slate-800 mb-1.5">藥物名稱 *</label>
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：降血壓藥（脈優）"
-              className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-lg font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-              required
-            />
+          {/* Medication Nickname (Easy for Elderly) + Official Name (For Doctor / OCR) */}
+          <div className="space-y-4">
+            <div>
+              <label className="block font-bold text-slate-800 mb-1.5">
+                簡易稱呼{' '}
+                <span className="text-sm font-normal text-slate-500">（長輩易認，可一按揀選或自填）</span>
+              </label>
+              <div className="flex flex-wrap gap-2 mb-2.5">
+                {NICKNAME_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setName(preset)}
+                    className={`h-10 rounded-xl border-2 px-3 text-sm font-bold transition ${
+                      name === preset
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：血壓藥、白色細粒、胃藥"
+                className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-lg font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block font-bold text-slate-800 mb-1.5">
+                正宗藥名／學名{' '}
+                <span className="text-sm font-normal text-slate-500">
+                  （選填，覆診俾醫生睇 · OCR 會自動填入此欄）
+                </span>
+              </label>
+              <input
+                type="text"
+                value={officialName}
+                onChange={(e) => setOfficialName(e.target.value)}
+                placeholder="例如：Amlodipine 5mg、Metformin 500mg"
+                className="h-13 w-full rounded-2xl border-2 border-slate-300 bg-slate-50 px-4 text-base font-medium text-slate-900 focus:border-teal-600 focus:bg-white focus:outline-none"
+              />
+            </div>
           </div>
 
           {/* Dosage (Button Selector for Elderly Accessibility) */}

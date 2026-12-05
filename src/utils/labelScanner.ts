@@ -1,7 +1,7 @@
 import { getDefaultIntervalHours } from './healthHelpers';
 
 export interface ParsedLabelResult {
-  name?: string;
+  officialName?: string;
   dosage?: string;
   timesPerDay?: number;
   intervalHours?: number;
@@ -37,9 +37,14 @@ function normalizeInterval(hours?: number, timesPerDay?: number): number | undef
 }
 
 /**
- * 圖像前處理：將藥袋相片轉為高對比灰階並拉開黑白對比，大幅提升本機 OCR 對醫院熱感紙細字嘅準確度
+ * 圖像前處理：
+ * 1. 若開啟 filterColoredPen，先濾走藥袋上常見嘅藍／紅原子筆手寫字跡（保留純黑／深灰列印文字），減少手寫筆記干擾 OCR！
+ * 2. 轉為高對比灰階並拉開黑白對比，提升醫院熱感紙細字嘅準確度。
  */
-function preprocessImageForOCR(imageDataUrl: string): Promise<string> {
+function preprocessImageForOCR(
+  imageDataUrl: string,
+  filterColoredPen = true
+): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onerror = () => resolve(imageDataUrl);
@@ -73,7 +78,22 @@ function preprocessImageForOCR(imageDataUrl: string): Promise<string> {
       const lum = new Uint8Array(width * height);
       const hist = new Uint32Array(256);
       for (let i = 0, p = 0; i < data.length; i += 4, p++) {
-        const y = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2]);
+        const r = data[i];
+        const g = data[i + 1];
+        const b = data[i + 2];
+
+        // 偵測藍色或紅色原子筆／印章墨水（飽和度高、非黑灰色），直接漂白為底色
+        let isColoredPen = false;
+        if (filterColoredPen) {
+          const isBluePen = b - r > 22 && b - g > 8;
+          const isRedPen = r - g > 28 && r - b > 22;
+          const isGreenPen = g - r > 25 && g - b > 25;
+          isColoredPen = isBluePen || isRedPen || isGreenPen;
+        }
+
+        const y = isColoredPen
+          ? 255
+          : Math.round(0.299 * r + 0.587 * g + 0.114 * b);
         lum[p] = y;
         hist[y]++;
       }
@@ -122,10 +142,11 @@ function preprocessImageForOCR(imageDataUrl: string): Promise<string> {
  */
 export async function scanLabelWithLocalOCR(
   imageDataUrl: string,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  filterColoredPen = true
 ): Promise<ParsedLabelResult> {
   onProgress?.(5);
-  const enhancedImage = await preprocessImageForOCR(imageDataUrl);
+  const enhancedImage = await preprocessImageForOCR(imageDataUrl, filterColoredPen);
   onProgress?.(12);
 
   const { createWorker } = await import('tesseract.js');
@@ -253,7 +274,7 @@ export function parseHKLabelText(rawText: string): ParsedLabelResult {
   }
 
   return {
-    name,
+    officialName: name,
     dosage,
     timesPerDay,
     intervalHours,
@@ -271,7 +292,7 @@ export async function scanBPMonitorWithLocalOCR(
   onProgress?: (pct: number) => void
 ): Promise<ParsedBPResult> {
   onProgress?.(8);
-  const enhancedImage = await preprocessImageForOCR(imageDataUrl);
+  const enhancedImage = await preprocessImageForOCR(imageDataUrl, false);
   onProgress?.(18);
 
   const { createWorker } = await import('tesseract.js');
