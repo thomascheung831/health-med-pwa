@@ -4,9 +4,7 @@ import {
   Clock,
   FileText,
   Image as ImageIcon,
-  Loader2,
   Pill,
-  ScanText,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,10 +20,6 @@ import {
   shiftDateKey,
   toLocalDateKey,
 } from '../utils/healthHelpers';
-import {
-  ParsedLabelResult,
-  scanLabelWithLocalOCR,
-} from '../utils/labelScanner';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
@@ -38,6 +32,8 @@ const NICKNAME_PRESETS = [
   '糖尿藥',
   '膽固醇藥',
   '心臟藥',
+  '去水丸',
+  '標靶藥',
   '胃藥',
   '止痛藥',
   '通便藥',
@@ -99,13 +95,6 @@ export function MedicationFormModal({
     initialMed?.labelPhotoDataUrl
   );
   const [photoLoadingTarget, setPhotoLoadingTarget] = useState<'pill' | 'label' | null>(null);
-
-  // Local OCR Scanner states
-  const [filterColoredPen, setFilterColoredPen] = useState(true);
-  const [isScanningOCR, setIsScanningOCR] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<number>(0);
-  const [scanBanner, setScanBanner] = useState<string>('');
-  const [rawOcrText, setRawOcrText] = useState<string>('');
   const [error, setError] = useState('');
 
   const pillCameraRef = useRef<HTMLInputElement>(null);
@@ -149,14 +138,9 @@ export function MedicationFormModal({
     if (!file) return;
     setPhotoLoadingTarget(target);
     setError('');
-    if (target === 'label') {
-      setScanBanner('');
-      setRawOcrText('');
-    }
     try {
-      // Pill photo: compact 560px; Label photo: crisp 1100px for OCR & AI reading
-      const maxDim = target === 'label' ? 1100 : 560;
-      const quality = target === 'label' ? 0.86 : 0.8;
+      const maxDim = target === 'label' ? 960 : 560;
+      const quality = target === 'label' ? 0.82 : 0.8;
       const compressed = await compressImageFile(file, maxDim, quality);
       if (target === 'pill') {
         setPhotoDataUrl(compressed);
@@ -168,78 +152,6 @@ export function MedicationFormModal({
     } finally {
       setPhotoLoadingTarget(null);
       e.target.value = '';
-    }
-  };
-
-  const applyParsedResult = (res: ParsedLabelResult) => {
-    const filledFields: string[] = [];
-    if (res.officialName) {
-      setOfficialName(res.officialName);
-      filledFields.push('正宗藥名');
-    }
-    if (res.dosage) {
-      setDosage(res.dosage);
-      setIsCustomDosage(!DOSAGE_OPTIONS.includes(res.dosage));
-      filledFields.push('劑量');
-    }
-    const nextFreq = res.timesPerDay ?? timesPerDay;
-    const nextInterval =
-      res.intervalHours ??
-      (res.timesPerDay ? getDefaultIntervalHours(res.timesPerDay) : intervalHours);
-    if (res.timesPerDay || res.intervalHours) {
-      setTimesPerDay(nextFreq);
-      setIntervalHours(nextInterval);
-      setDoseTimes(calculateDoseTimes(firstDoseTime, nextFreq, nextInterval));
-      if (res.timesPerDay) filledFields.push(`每日 ${nextFreq} 次`);
-    }
-    if (res.totalQuantity) {
-      setTotalQuantityStr(String(res.totalQuantity));
-      filledFields.push(`總數 ${res.totalQuantity} 粒`);
-    }
-    if (res.notes) {
-      setNotes(res.notes);
-      filledFields.push('備註');
-    }
-    if (res.rawText) {
-      setRawOcrText(res.rawText);
-    }
-
-    if (filledFields.length > 0) {
-      setScanBanner(
-        `辨識完成（已自動填入：${filledFields.join('、')}）！請務必核對清楚所有數值再按「儲存藥物」。`
-      );
-    } else {
-      setScanBanner(
-        '未能自動配對到明確指示，請確保藥袋文字平放、光線充足無反光，或直接點選以下按鈕。'
-      );
-    }
-  };
-
-  const handleScanLocalOCR = async () => {
-    if (!labelPhotoDataUrl) {
-      setError('請先喺「藥物標籤／藥袋相片」拍攝或揀選藥袋相片。');
-      return;
-    }
-    setIsScanningOCR(true);
-    setOcrProgress(5);
-    setError('');
-    setScanBanner('');
-    try {
-      const result = await scanLabelWithLocalOCR(
-        labelPhotoDataUrl,
-        setOcrProgress,
-        filterColoredPen
-      );
-      applyParsedResult(result);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : '本機 OCR 辨識失敗，請確認網絡（首次需下載中文語言包）或改用人手選擇。'
-      );
-    } finally {
-      setIsScanningOCR(false);
-      setOcrProgress(0);
     }
   };
 
@@ -383,13 +295,10 @@ export function MedicationFormModal({
             </div>
           </div>
 
-          {/* PHOTO 2: Medication Label / Bag Photo + Auto-Scan */}
+          {/* PHOTO 2: Medication Label / Bag Photo */}
           <div className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/50 p-3.5 space-y-3">
             <label className="block font-bold text-indigo-950">
-              2️⃣ 藥物標籤／藥袋相片{' '}
-              <span className="text-sm font-normal text-indigo-800/80">
-                （影藥袋文字，可自動讀出食藥指示及留底查閱）
-              </span>
+              2️⃣ 藥物標籤／藥袋相片
             </label>
 
             <div className="flex items-center gap-3.5">
@@ -402,11 +311,7 @@ export function MedicationFormModal({
                   />
                   <button
                     type="button"
-                    onClick={() => {
-                      setLabelPhotoDataUrl(undefined);
-                      setScanBanner('');
-                      setRawOcrText('');
-                    }}
+                    onClick={() => setLabelPhotoDataUrl(undefined)}
                     className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-white shadow"
                     aria-label="移除藥物標籤相片"
                   >
@@ -455,68 +360,12 @@ export function MedicationFormModal({
                 />
               </div>
             </div>
-
-            {/* Auto-read Button (Free Local OCR with Colored-Pen Filter) */}
-            {labelPhotoDataUrl && (
-              <div className="space-y-2.5 pt-1 border-t border-indigo-200">
-                <label className="flex items-center gap-2.5 rounded-xl bg-white/80 px-3 py-2 border border-indigo-200 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={filterColoredPen}
-                    onChange={(e) => setFilterColoredPen(e.target.checked)}
-                    className="h-5 w-5 rounded accent-teal-700"
-                  />
-                  <span className="text-xs font-bold text-indigo-950 leading-snug">
-                    自動濾走藍／紅原子筆手寫字跡（減少藥袋手寫筆記干擾辨識）
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  disabled={isScanningOCR}
-                  onClick={handleScanLocalOCR}
-                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-800 disabled:opacity-60"
-                >
-                  {isScanningOCR ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      正在辨識藥袋文字... {ocrProgress}%
-                    </>
-                  ) : (
-                    <>
-                      <ScanText className="w-4 h-4" />
-                      自動讀取藥袋標籤（免費離線辨識）
-                    </>
-                  )}
-                </button>
-
-                {scanBanner && (
-                  <p className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-950 leading-relaxed">
-                    {scanBanner}
-                  </p>
-                )}
-
-                {rawOcrText && (
-                  <details className="text-xs text-slate-600">
-                    <summary className="cursor-pointer font-bold text-indigo-800">
-                      查看辨識出嘅原始文字
-                    </summary>
-                    <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white p-2 border border-slate-200 text-[11px]">
-                      {rawOcrText}
-                    </pre>
-                  </details>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* Medication Nickname (Easy for Elderly) + Official Name (For Doctor / OCR) */}
+          {/* Medication Nickname + Official Name */}
           <div className="space-y-4">
             <div>
-              <label className="block font-bold text-slate-800 mb-1.5">
-                簡易稱呼{' '}
-                <span className="text-sm font-normal text-slate-500">（長輩易認，可一按揀選或自填）</span>
-              </label>
+              <label className="block font-bold text-slate-800 mb-1.5">簡易稱呼</label>
               <div className="flex flex-wrap gap-2 mb-2.5">
                 {NICKNAME_PRESETS.map((preset) => (
                   <button
@@ -537,7 +386,7 @@ export function MedicationFormModal({
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="例如：血壓藥、白色細粒、胃藥"
+                placeholder="例如：血壓藥、去水丸、白色細粒"
                 className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-lg font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
               />
             </div>
@@ -545,9 +394,7 @@ export function MedicationFormModal({
             <div>
               <label className="block font-bold text-slate-800 mb-1.5">
                 正宗藥名／學名{' '}
-                <span className="text-sm font-normal text-slate-500">
-                  （選填，覆診俾醫生睇 · OCR 會自動填入此欄）
-                </span>
+                <span className="text-sm font-normal text-slate-500">（選填）</span>
               </label>
               <input
                 type="text"
@@ -710,7 +557,7 @@ export function MedicationFormModal({
             <div>
               <label className="block font-bold text-slate-800">
                 藥物總數量（粒／包）{' '}
-                <span className="text-sm font-normal text-slate-500">（選填，快食完時會自動提醒）</span>
+                <span className="text-sm font-normal text-slate-500">（選填，藥物標籤TAB的數字）</span>
               </label>
             </div>
             <div className="flex flex-wrap gap-2">

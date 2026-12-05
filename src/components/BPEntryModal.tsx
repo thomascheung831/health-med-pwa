@@ -1,11 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
-  Camera,
   CheckCircle2,
   HeartPulse,
-  Image as ImageIcon,
-  Loader2,
   Minus,
   Plus,
   X,
@@ -13,11 +10,9 @@ import {
 import { BloodPressureRecord } from '../types/health';
 import {
   classifyBP,
-  compressImageFile,
   generateId,
   toDateTimeLocalInput,
 } from '../utils/healthHelpers';
-import { scanBPMonitorWithLocalOCR } from '../utils/labelScanner';
 
 interface BPEntryModalProps {
   initialRecord?: BloodPressureRecord | null;
@@ -43,65 +38,6 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
   const [arm, setArm] = useState<'left' | 'right'>(initialRecord?.arm ?? 'left');
   const [note, setNote] = useState<string>(initialRecord?.note ?? '');
   const [error, setError] = useState<string>('');
-
-  // Local OCR for BP monitor screen
-  const [monitorPhoto, setMonitorPhoto] = useState<string | undefined>(undefined);
-  const [isScanning, setIsScanning] = useState(false);
-  const [scanProgress, setScanProgress] = useState(0);
-  const [scanMessage, setScanMessage] = useState('');
-  const [rawOcrText, setRawOcrText] = useState('');
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
-
-  const handleMonitorPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setError('');
-    setScanMessage('');
-    setRawOcrText('');
-    setIsScanning(true);
-    setScanProgress(5);
-    try {
-      const compressed = await compressImageFile(file, 1100, 0.86);
-      setMonitorPhoto(compressed);
-      const res = await scanBPMonitorWithLocalOCR(compressed, setScanProgress);
-      if (res.rawText) setRawOcrText(res.rawText);
-
-      const filled: string[] = [];
-      if (res.systolic) {
-        setSystolic(String(res.systolic));
-        filled.push(`上壓 ${res.systolic}`);
-      }
-      if (res.diastolic) {
-        setDiastolic(String(res.diastolic));
-        filled.push(`下壓 ${res.diastolic}`);
-      }
-      if (res.pulse) {
-        setPulse(String(res.pulse));
-        filled.push(`脈搏 ${res.pulse}`);
-      }
-
-      if (filled.length > 0) {
-        setScanMessage(
-          `已自動讀取：${filled.join('、')}！請核對血壓計螢幕數字無誤再按儲存。`
-        );
-      } else {
-        setScanMessage(
-          '未能自動讀出血壓計數字（部分液晶螢幕反光或數字較斜時易受影響），請確保螢幕正面無反光再試，或直接用手調整下方數值。'
-        );
-      }
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : '辨識失敗，請稍後再試或直接手動輸入數值。'
-      );
-    } finally {
-      setIsScanning(false);
-      setScanProgress(0);
-      e.target.value = '';
-    }
-  };
 
   const sysNum = Number(systolic);
   const diaNum = Number(diastolic);
@@ -182,84 +118,6 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          {/* Snap BP Monitor Screen to Auto-Fill (Free Local OCR) */}
-          <div className="rounded-2xl border-2 border-teal-200 bg-teal-50/70 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-extrabold text-teal-950">
-                📷 影血壓計螢幕自動讀數（免費離線）
-              </p>
-              {monitorPhoto && (
-                <img
-                  src={monitorPhoto}
-                  alt="血壓計螢幕預覽"
-                  className="h-11 w-11 rounded-lg object-cover border border-teal-300 shrink-0"
-                />
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                disabled={isScanning}
-                onClick={() => cameraInputRef.current?.click()}
-                className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-800 disabled:opacity-60"
-              >
-                {isScanning ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    讀數中 {scanProgress}%
-                  </>
-                ) : (
-                  <>
-                    <Camera className="w-4 h-4" />
-                    即時影血壓計
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={isScanning}
-                onClick={() => galleryInputRef.current?.click()}
-                className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-teal-700 bg-white px-3 text-sm font-bold text-teal-900 active:bg-teal-100 disabled:opacity-60"
-              >
-                <ImageIcon className="w-4 h-4" />
-                從相簿揀選
-              </button>
-              <input
-                ref={cameraInputRef}
-                type="file"
-                accept="image/*"
-                capture="environment"
-                onChange={handleMonitorPhotoChange}
-                className="hidden"
-              />
-              <input
-                ref={galleryInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleMonitorPhotoChange}
-                className="hidden"
-              />
-            </div>
-
-            {scanMessage && (
-              <p className="rounded-xl border border-teal-300 bg-white px-3 py-2 text-xs font-bold text-teal-950 leading-relaxed">
-                {scanMessage}
-              </p>
-            )}
-
-            {rawOcrText && (
-              <details className="text-xs text-slate-600">
-                <summary className="cursor-pointer font-bold text-teal-800">
-                  查看辨識出嘅原始文字
-                </summary>
-                <pre className="mt-1 max-h-24 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white p-2 border border-slate-200 text-[11px]">
-                  {rawOcrText}
-                </pre>
-              </details>
-            )}
-          </div>
-
           {/* Live Health Indicator */}
           {status && (
             <div

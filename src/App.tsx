@@ -428,7 +428,7 @@ export default function App() {
             <Activity
               className={`w-7 h-7 ${activeTab === 'trends' ? 'stroke-[2.5]' : 'stroke-2'}`}
             />
-            <span className="mt-1 text-sm font-extrabold">血壓趨勢</span>
+            <span className="mt-1 text-sm font-extrabold">血壓紀錄</span>
           </button>
 
           <button

@@ -1,21 +1,21 @@
 import { useMemo, useState } from 'react';
 import {
-  Download,
   FileText,
   HeartPulse,
   Pencil,
   Plus,
+  Share2,
   Trash2,
 } from 'lucide-react';
 import { AppSettings, BloodPressureRecord, MedLog, Medication } from '../types/health';
 import {
   classifyBP,
-  exportHealthCSV,
   formatDateTimeHK,
   formatShortDate,
   shiftDateKey,
   toLocalDateKey,
 } from '../utils/healthHelpers';
+import { exportBloodPressurePDF } from '../utils/pdfExporter';
 import { DoctorReportModal } from './DoctorReportModal';
 
 type PeriodMode = 'day' | 'week' | 'month';
@@ -42,6 +42,7 @@ export function TrendsTab({
   const [period, setPeriod] = useState<PeriodMode>('day');
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
   const [showReport, setShowReport] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
 
   const daysCount = period === 'day' ? 7 : period === 'week' ? 30 : 90;
   const periodLabel =
@@ -80,37 +81,19 @@ export function TrendsTab({
     };
   }, [filteredBP]);
 
-  // Daily medication completion rate for chart (show last 7 days for 'day', 14 for 'week', 30 for 'month')
-  const medChartDays = period === 'day' ? 7 : period === 'week' ? 14 : 30;
-  const activeMeds = useMemo(() => medications.filter((m) => m.active), [medications]);
-  const expectedPerDay = useMemo(
-    () => activeMeds.reduce((sum, m) => sum + (m.doseTimes?.length || 1), 0),
-    [activeMeds]
-  );
-
-  const dailyAdherence = useMemo(() => {
-    const items: Array<{ dateKey: string; label: string; taken: number; expected: number; pct: number }> = [];
-    for (let i = medChartDays - 1; i >= 0; i--) {
-      const dKey = shiftDateKey(todayKey, -i);
-      const dayLogs = medLogs.filter((l) => l.date === dKey);
-      const uniqueCount = new Set(dayLogs.map((l) => `${l.medicationId}__${l.doseIndex}`)).size;
-      const pct = expectedPerDay > 0 ? Math.min(100, Math.round((uniqueCount / expectedPerDay) * 100)) : 0;
-      items.push({
-        dateKey: dKey,
-        label: formatShortDate(dKey),
-        taken: uniqueCount,
-        expected: expectedPerDay,
-        pct,
+  const handleExportPDF = async () => {
+    setExportingPdf(true);
+    try {
+      await exportBloodPressurePDF({
+        rangeLabel: periodLabel,
+        bpRecords: filteredBP,
+        medications,
+        settings,
       });
+    } finally {
+      setExportingPdf(false);
     }
-    return items;
-  }, [medChartDays, todayKey, medLogs, expectedPerDay]);
-
-  const avgAdherencePct = useMemo(() => {
-    if (dailyAdherence.length === 0 || expectedPerDay === 0) return 0;
-    const sum = dailyAdherence.reduce((s, d) => s + d.pct, 0);
-    return Math.round(sum / dailyAdherence.length);
-  }, [dailyAdherence, expectedPerDay]);
+  };
 
   // SVG BP Chart geometry
   const chartData = filteredBP.slice(-20); // cap at 20 points for crisp mobile readability
@@ -162,15 +145,16 @@ export function TrendsTab({
             className="flex h-15 items-center justify-center gap-2 rounded-2xl border-2 border-teal-700 bg-teal-50 px-3 font-bold text-teal-900 active:bg-teal-100"
           >
             <FileText className="w-5 h-5 shrink-0" />
-            覆診報告
+            血壓數據
           </button>
           <button
             type="button"
-            onClick={() => exportHealthCSV(bpRecords, medLogs, medications)}
-            className="flex h-15 items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-3 font-bold text-slate-800 active:bg-slate-100"
+            disabled={exportingPdf}
+            onClick={handleExportPDF}
+            className="flex h-15 items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-3 font-bold text-slate-800 active:bg-slate-100 disabled:opacity-60"
           >
-            <Download className="w-5 h-5 shrink-0" />
-            匯出 CSV
+            <Share2 className="w-5 h-5 shrink-0 text-teal-700" />
+            {exportingPdf ? '製作 PDF...' : '匯出 / 分享 PDF'}
           </button>
         </div>
       </div>
@@ -209,25 +193,20 @@ export function TrendsTab({
       </div>
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl bg-white p-3.5 shadow-sm border border-slate-200 text-center">
-          <p className="text-xs font-bold text-slate-500">平均上/下壓</p>
-          <p className="mt-1 text-xl font-extrabold text-slate-900">
+      <div className="grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200 text-center">
+          <p className="text-xs font-bold text-slate-500">平均上 / 下壓</p>
+          <p className="mt-1 text-2xl font-extrabold text-slate-900">
             {filteredBP.length ? `${stats.avgSys}/${stats.avgDia}` : '--'}
           </p>
           <p className="text-xs text-slate-400">mmHg</p>
         </div>
-        <div className="rounded-2xl bg-white p-3.5 shadow-sm border border-slate-200 text-center">
+        <div className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200 text-center">
           <p className="text-xs font-bold text-slate-500">平均脈搏</p>
-          <p className="mt-1 text-xl font-extrabold text-slate-900">
+          <p className="mt-1 text-2xl font-extrabold text-slate-900">
             {filteredBP.length ? stats.avgPulse : '--'}
           </p>
-          <p className="text-xs text-slate-400">次/分</p>
-        </div>
-        <div className="rounded-2xl bg-white p-3.5 shadow-sm border border-slate-200 text-center">
-          <p className="text-xs font-bold text-slate-500">食藥完成度</p>
-          <p className="mt-1 text-xl font-extrabold text-teal-700">{avgAdherencePct}%</p>
-          <p className="text-xs text-slate-400">近 {medChartDays} 日</p>
+          <p className="text-xs text-slate-400">次 / 分</p>
         </div>
       </div>
 
@@ -395,56 +374,6 @@ export function TrendsTab({
         )}
       </section>
 
-      {/* Daily Medication Completion Bar Chart */}
-      <section className="rounded-3xl bg-white p-4 shadow-sm border border-slate-200">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-lg font-extrabold text-slate-900">每日食藥完成度</h3>
-          <span className="text-xs font-bold text-slate-500">近 {medChartDays} 日</span>
-        </div>
-
-        {expectedPerDay === 0 ? (
-          <p className="py-6 text-center text-slate-500 text-sm">尚未設定常規藥物。</p>
-        ) : (
-          <div className="flex items-end gap-1.5 h-36 pt-4">
-            {dailyAdherence.map((d, idx) => {
-              const barColor =
-                d.pct === 100
-                  ? 'bg-emerald-500'
-                  : d.pct > 0
-                    ? 'bg-amber-400'
-                    : 'bg-slate-200';
-              const showLabel =
-                dailyAdherence.length <= 7 ||
-                idx === 0 ||
-                idx === dailyAdherence.length - 1 ||
-                idx % Math.ceil(dailyAdherence.length / 6) === 0;
-              return (
-                <div
-                  key={d.dateKey}
-                  className="flex-1 flex flex-col items-center justify-end h-full"
-                  title={`${d.label}：已食 ${d.taken}/${d.expected} 次 (${d.pct}%)`}
-                >
-                  {dailyAdherence.length <= 7 && (
-                    <span className="text-[11px] font-bold text-slate-600 mb-1">
-                      {d.pct}%
-                    </span>
-                  )}
-                  <div className="w-full max-w-[34px] flex-1 flex items-end rounded-t-lg bg-slate-100 overflow-hidden">
-                    <div
-                      className={`w-full rounded-t-lg transition-all ${barColor}`}
-                      style={{ height: `${Math.max(d.pct, 6)}%` }}
-                    />
-                  </div>
-                  <span className="mt-1.5 text-[11px] font-semibold text-slate-500 h-4">
-                    {showLabel ? d.label : ''}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
       {/* Blood Pressure History List */}
       <section className="space-y-3">
         <h3 className="text-lg font-extrabold text-slate-900 px-1">
@@ -532,15 +461,12 @@ export function TrendsTab({
         )}
       </section>
 
-      {/* Doctor Visit Summary Report Modal */}
+      {/* Blood Pressure Data Report Modal */}
       {showReport && (
         <DoctorReportModal
           rangeLabel={periodLabel}
           bpRecords={filteredBP}
-          allBPRecords={bpRecords}
           medications={medications}
-          medLogs={medLogs}
-          adherencePct={avgAdherencePct}
           settings={settings}
           onClose={() => setShowReport(false)}
         />

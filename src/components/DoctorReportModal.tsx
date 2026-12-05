@@ -1,25 +1,22 @@
-import { Download, Printer, X, Pill } from 'lucide-react';
+import { useState } from 'react';
+import { Printer, Share2, X, Pill } from 'lucide-react';
 import {
   AppSettings,
   BloodPressureRecord,
-  MedLog,
   Medication,
 } from '../types/health';
 import {
   classifyBP,
-  exportHealthCSV,
   formatDateHK,
   formatDateTimeHK,
   toLocalDateKey,
 } from '../utils/healthHelpers';
+import { exportBloodPressurePDF } from '../utils/pdfExporter';
 
 interface DoctorReportModalProps {
   rangeLabel: string;
   bpRecords: BloodPressureRecord[];
-  allBPRecords: BloodPressureRecord[];
   medications: Medication[];
-  medLogs: MedLog[];
-  adherencePct: number;
   settings: AppSettings;
   onClose: () => void;
 }
@@ -27,13 +24,11 @@ interface DoctorReportModalProps {
 export function DoctorReportModal({
   rangeLabel,
   bpRecords,
-  allBPRecords,
   medications,
-  medLogs,
-  adherencePct,
   settings,
   onClose,
 }: DoctorReportModalProps) {
+  const [exporting, setExporting] = useState(false);
   const activeMeds = medications.filter((m) => m.active);
   const sortedBP = [...bpRecords].sort(
     (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
@@ -57,34 +52,47 @@ export function DoctorReportModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/70 p-2 sm:p-4 overflow-y-auto"
       role="dialog"
       aria-modal="true"
-      aria-label="覆診摘要報告"
+      aria-label="血壓數據"
     >
       <div className="print-report-container w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white shadow-2xl border border-slate-200">
         {/* Sticky Action Bar (hidden when printing) */}
         <div className="no-print sticky top-0 z-10 flex flex-wrap items-center justify-between gap-2 bg-teal-800 px-4 py-3 text-white">
-          <h2 className="text-lg font-bold">覆診摘要報告（可直接截圖或列印）</h2>
+          <h2 className="text-lg font-bold">血壓數據（可分享 PDF 或列印）</h2>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => exportHealthCSV(allBPRecords, medLogs, medications)}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-sm font-bold hover:bg-white/25"
+              disabled={exporting}
+              onClick={async () => {
+                setExporting(true);
+                try {
+                  await exportBloodPressurePDF({
+                    rangeLabel,
+                    bpRecords,
+                    medications,
+                    settings,
+                  });
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-sm font-bold text-white hover:bg-emerald-600 disabled:opacity-60"
             >
-              <Download className="w-4 h-4" />
-              CSV
+              <Share2 className="w-4 h-4" />
+              {exporting ? '製作中...' : '分享 PDF'}
             </button>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-emerald-500 px-3 text-sm font-bold text-white hover:bg-emerald-600"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3 text-sm font-bold hover:bg-white/25"
             >
               <Printer className="w-4 h-4" />
-              列印 / PDF
+              列印
             </button>
             <button
               type="button"
               onClick={onClose}
               className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25"
-              aria-label="關閉報告"
+              aria-label="關閉"
             >
               <X className="w-5 h-5" />
             </button>
@@ -97,10 +105,10 @@ export function DoctorReportModal({
           <div className="border-b-2 border-teal-700 pb-4 flex flex-wrap items-end justify-between gap-2">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-teal-700">
-                安心健康簿 · 覆診參考報告
+                安心健康簿 · 血壓數據報告
               </p>
               <h1 className="text-2xl font-extrabold text-slate-900 mt-0.5">
-                {settings.userName ? `${settings.userName} 的健康及用藥摘要` : '個人健康及用藥摘要'}
+                {settings.userName ? `${settings.userName} 嘅血壓數據` : '個人血壓數據摘要'}
               </h1>
             </div>
             <div className="text-sm text-slate-600 text-right">
@@ -110,7 +118,7 @@ export function DoctorReportModal({
           </div>
 
           {/* Summary KPI Grid */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="grid grid-cols-3 gap-3">
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-semibold text-slate-500">平均血壓</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
@@ -133,11 +141,6 @@ export function DoctorReportModal({
               <p className={`text-xs font-bold ${highCount > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
                 過高警示：{highCount} 次
               </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-500">食藥完成度</p>
-              <p className="text-xl font-extrabold text-teal-800 mt-1">{adherencePct}%</p>
-              <p className="text-xs text-slate-500">依時服藥比率</p>
             </div>
           </div>
 
