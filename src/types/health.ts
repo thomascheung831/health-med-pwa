@@ -61,6 +61,8 @@ export interface BloodPressureRecord {
 
 export interface AppSettings {
   fontSize: 'normal' | 'large';
+  /** 每次打開 App 預設顯示嘅頁面：today（食藥紀錄）或 trends（血壓紀錄） */
+  defaultStartTab?: 'today' | 'trends';
   remindersEnabled: boolean;
   /** 食藥時間前多少分鐘提早提醒（0 表示不提早，例如 10 / 15 / 30 / 60） */
   remindBeforeMinutes?: number;

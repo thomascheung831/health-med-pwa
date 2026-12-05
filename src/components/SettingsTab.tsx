@@ -495,6 +495,37 @@ export function SettingsTab({
         </div>
 
         <div>
+          <label className="block text-sm font-bold text-slate-700 mb-2">
+            預設啟動頁面{' '}
+            <span className="font-normal text-slate-500">（每次開 App 直接進入）</span>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...settings, defaultStartTab: 'today' })}
+              className={`h-14 rounded-2xl border-2 font-bold ${
+                (settings.defaultStartTab ?? 'today') === 'today'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-300 bg-white text-slate-700'
+              }`}
+            >
+              食藥紀錄
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...settings, defaultStartTab: 'trends' })}
+              className={`h-14 rounded-2xl border-2 font-bold ${
+                settings.defaultStartTab === 'trends'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-300 bg-white text-slate-700'
+              }`}
+            >
+              血壓紀錄
+            </button>
+          </div>
+        </div>
+
+        <div>
           <label className="block text-sm font-bold text-slate-700 mb-2">字體大小</label>
           <div className="grid grid-cols-2 gap-3">
             <button

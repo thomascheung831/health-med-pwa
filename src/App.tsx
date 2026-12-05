@@ -73,6 +73,9 @@ export default function App() {
         setMedLogs(data.medLogs);
         setBPRecords(data.bpRecords);
         setSettings(data.settings);
+        if (data.settings.defaultStartTab === 'trends' || data.settings.defaultStartTab === 'today') {
+          setActiveTab(data.settings.defaultStartTab);
+        }
       })
       .finally(() => {
         if (mounted) setLoading(false);

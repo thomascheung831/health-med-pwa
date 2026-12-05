@@ -126,6 +126,7 @@ function readLocalMirror(): {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'normal',
+  defaultStartTab: 'today',
   remindersEnabled: false,
   remindBeforeMinutes: 30,
   remindAtExactTime: true,
