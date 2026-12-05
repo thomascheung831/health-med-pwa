@@ -17,6 +17,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  AIProviderType,
   AppSettings,
   BackupPayload,
   MedLog,
@@ -459,24 +460,123 @@ export function SettingsTab({
         </div>
       </section>
 
-      {/* 3.5 AI Medication Label Scanner Settings */}
-      <section className="rounded-3xl border-2 border-indigo-200 bg-white p-5 shadow-xs space-y-3">
+      {/* 3.5 AI Medication Label Scanner Settings (Hong Kong No-VPN Friendly) */}
+      <section className="rounded-3xl border-2 border-indigo-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex items-center gap-2.5">
           <Sparkles className="w-6 h-6 text-indigo-700" />
-          <h2 className="text-xl font-extrabold text-slate-900">AI 藥袋標籤辨識設定（選填）</h2>
+          <h2 className="text-xl font-extrabold text-slate-900">AI 藥袋標籤辨識設定（香港適用）</h2>
         </div>
         <p className="text-sm text-slate-600 leading-relaxed">
-          影藥袋相時支援「本機離線 OCR（免 Key）」及「Gemini AI 智能讀標籤（準確度最高）」。
-          填入你自己嘅免費 Gemini API Key 即可啟用 AI 辨識，Key 只會安全儲存於你部手機本機。
+          除了免費免 Key 嘅「增強版離線 OCR」外，亦可設定香港直連可用嘅 AI 視覺 API 進一步提升辨識準確度。API Key 只會存於你部手機本機。
         </p>
+
+        {/* Provider Selector */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          {(
+            [
+              { id: 'openrouter', label: 'OpenRouter（香港免 VPN）' },
+              { id: 'custom', label: '自訂 OpenAI 兼容 API' },
+              { id: 'gemini', label: 'Google Gemini（需海外）' },
+            ] as Array<{ id: AIProviderType; label: string }>
+          ).map((p) => {
+            const active = (settings.aiProvider || 'openrouter') === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onUpdateSettings({ ...settings, aiProvider: p.id })}
+                className={`h-12 rounded-2xl border-2 px-2 text-xs font-extrabold transition ${
+                  active
+                    ? 'border-indigo-700 bg-indigo-50 text-indigo-950'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                {p.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Model Selector for OpenRouter */}
+        {(settings.aiProvider || 'openrouter') === 'openrouter' && (
+          <div>
+            <label className="block text-xs font-bold text-slate-600 mb-1.5">
+              辨識模型（OpenRouter 香港免 VPN 直連）
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {[
+                { id: 'qwen/qwen2.5-vl-72b-instruct', label: 'Qwen2.5-VL 72B（繁中極準）' },
+                { id: 'google/gemini-2.5-flash', label: 'Gemini 2.5 Flash（經 OpenRouter）' },
+              ].map((m) => {
+                const selected =
+                  (settings.aiModel || 'qwen/qwen2.5-vl-72b-instruct') === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ ...settings, aiModel: m.id })}
+                    className={`h-11 rounded-xl border-2 px-3 text-xs font-bold ${
+                      selected
+                        ? 'border-indigo-700 bg-indigo-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Custom Endpoint + Model fields */}
+        {settings.aiProvider === 'custom' && (
+          <div className="space-y-2.5">
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">
+                API Endpoint（如阿里雲 DashScope / SiliconFlow）
+              </label>
+              <input
+                type="url"
+                value={settings.aiBaseUrl ?? ''}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, aiBaseUrl: e.target.value.trim() || undefined })
+                }
+                placeholder="https://api.siliconflow.cn/v1/chat/completions"
+                className="h-12 w-full rounded-xl border-2 border-slate-300 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-600 mb-1">視覺模型名稱</label>
+              <input
+                type="text"
+                value={settings.aiModel ?? ''}
+                onChange={(e) =>
+                  onUpdateSettings({ ...settings, aiModel: e.target.value.trim() || undefined })
+                }
+                placeholder="例如：Qwen/Qwen2.5-VL-72B-Instruct"
+                className="h-12 w-full rounded-xl border-2 border-slate-300 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* API Key Input */}
         <div className="flex items-center gap-2">
           <input
             type={showApiKey ? 'text' : 'password'}
-            value={settings.geminiApiKey ?? ''}
+            value={settings.aiApiKey ?? settings.geminiApiKey ?? ''}
             onChange={(e) =>
-              onUpdateSettings({ ...settings, geminiApiKey: e.target.value.trim() || undefined })
+              onUpdateSettings({
+                ...settings,
+                aiApiKey: e.target.value.trim() || undefined,
+              })
             }
-            placeholder="貼上 AIza... 開頭嘅 Gemini API Key"
+            placeholder={
+              (settings.aiProvider || 'openrouter') === 'openrouter'
+                ? '貼上 sk-or-... 開頭嘅 OpenRouter API Key'
+                : '貼上 API Key'
+            }
             className="h-13 flex-1 rounded-2xl border-2 border-slate-300 px-4 text-base text-slate-900 focus:border-indigo-600 focus:outline-none"
           />
           <button
@@ -488,17 +588,31 @@ export function SettingsTab({
             {showApiKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
           </button>
         </div>
+
         <div className="flex items-center justify-between text-xs">
-          <a
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noreferrer"
-            className="font-bold text-indigo-700 underline"
-          >
-            前往 Google AI Studio 免費申請 Key ↗
-          </a>
-          {settings.geminiApiKey && (
-            <span className="font-bold text-emerald-700">✓ 已設定 Gemini Key</span>
+          {(settings.aiProvider || 'openrouter') === 'openrouter' ? (
+            <a
+              href="https://openrouter.ai/keys"
+              target="_blank"
+              rel="noreferrer"
+              className="font-bold text-indigo-700 underline"
+            >
+              前往 OpenRouter 申請 Key（香港直連免 VPN）↗
+            </a>
+          ) : settings.aiProvider === 'gemini' ? (
+            <a
+              href="https://aistudio.google.com/apikey"
+              target="_blank"
+              rel="noreferrer"
+              className="font-bold text-indigo-700 underline"
+            >
+              前往 Google AI Studio ↗
+            </a>
+          ) : (
+            <span className="text-slate-500">支援任何 OpenAI Vision 格式接口</span>
+          )}
+          {(settings.aiApiKey || settings.geminiApiKey) && (
+            <span className="font-bold text-emerald-700">✓ 已設定 Key</span>
           )}
         </div>
       </section>
@@ -602,10 +716,8 @@ export function SettingsTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
-          geminiApiKey={settings.geminiApiKey}
-          onSaveGeminiApiKey={(key) =>
-            onUpdateSettings({ ...settings, geminiApiKey: key })
-          }
+          settings={settings}
+          onUpdateAISettings={(patch) => onUpdateSettings({ ...settings, ...patch })}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

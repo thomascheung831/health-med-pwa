@@ -20,7 +20,7 @@ import {
   StopCircle,
   X,
 } from 'lucide-react';
-import { MedLog, Medication } from '../types/health';
+import { AppSettings, MedLog, Medication } from '../types/health';
 import {
   EffectiveDoseSlot,
   MedStockInfo,
@@ -47,8 +47,8 @@ type MedViewMode = 'byTime' | 'byMed';
 interface TodayTabProps {
   medications: Medication[];
   medLogs: MedLog[];
-  geminiApiKey?: string;
-  onSaveGeminiApiKey: (key: string) => void;
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
   onToggleMedLog: (
     medId: string,
     doseIndex: number,
@@ -64,8 +64,8 @@ interface TodayTabProps {
 export function TodayTab({
   medications,
   medLogs,
-  geminiApiKey,
-  onSaveGeminiApiKey,
+  settings,
+  onUpdateSettings,
   onToggleMedLog,
   onCheckInTimeGroup,
   onUpdateMedLogTime,
@@ -76,7 +76,13 @@ export function TodayTab({
   const [showCalendar, setShowCalendar] = useState(false);
   const [viewMode, setViewMode] = useState<MedViewMode>('byTime');
   const [expandedMedIds, setExpandedMedIds] = useState<Record<string, boolean>>({});
-  const [previewPhoto, setPreviewPhoto] = useState<{ src: string; title: string; dosage: string } | null>(null);
+  const [previewPhoto, setPreviewPhoto] = useState<{
+    pillSrc?: string;
+    labelSrc?: string;
+    activeView: 'pill' | 'label';
+    title: string;
+    dosage: string;
+  } | null>(null);
   const [showMedForm, setShowMedForm] = useState(false);
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [editingTimeTarget, setEditingTimeTarget] = useState<{
@@ -645,25 +651,32 @@ export function TodayTab({
                           key={`${med.id}__${slot.doseIndex}`}
                           className="flex items-center gap-3.5 pt-3 first:pt-0 rounded-2xl transition"
                         >
-                          {/* Pill Photo Thumbnail */}
-                          {med.photoDataUrl ? (
+                          {/* Pill Photo Thumbnail (or Label Photo fallback) */}
+                          {med.photoDataUrl || med.labelPhotoDataUrl ? (
                             <button
                               type="button"
                               onClick={() =>
                                 setPreviewPhoto({
-                                  src: med.photoDataUrl!,
+                                  pillSrc: med.photoDataUrl,
+                                  labelSrc: med.labelPhotoDataUrl,
+                                  activeView: med.photoDataUrl ? 'pill' : 'label',
                                   title: med.name,
                                   dosage: med.dosage,
                                 })
                               }
                               className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-200 bg-slate-100 shadow-xs active:scale-95"
-                              aria-label={`放大查看 ${med.name} 藥物相片`}
+                              aria-label={`放大查看 ${med.name} 相片`}
                             >
                               <img
-                                src={med.photoDataUrl}
+                                src={med.photoDataUrl || med.labelPhotoDataUrl}
                                 alt={med.name}
                                 className="h-full w-full object-cover"
                               />
+                              {med.labelPhotoDataUrl && med.photoDataUrl && (
+                                <span className="absolute bottom-0 right-0 rounded-tl-lg bg-indigo-700/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                  2相
+                                </span>
+                              )}
                             </button>
                           ) : (
                             <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-200 bg-slate-100 text-teal-700">
@@ -790,26 +803,33 @@ export function TodayTab({
                           }
                         }}
                       >
-                        {/* Pill Photo */}
-                        {med.photoDataUrl ? (
+                        {/* Pill Photo (or Label Photo fallback) */}
+                        {med.photoDataUrl || med.labelPhotoDataUrl ? (
                           <button
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
                               setPreviewPhoto({
-                                src: med.photoDataUrl!,
+                                pillSrc: med.photoDataUrl,
+                                labelSrc: med.labelPhotoDataUrl,
+                                activeView: med.photoDataUrl ? 'pill' : 'label',
                                 title: med.name,
                                 dosage: med.dosage,
                               });
                             }}
-                            className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-200 bg-slate-100"
-                            aria-label={`放大查看 ${med.name} 藥物相片`}
+                            className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-200 bg-slate-100"
+                            aria-label={`放大查看 ${med.name} 相片`}
                           >
                             <img
-                              src={med.photoDataUrl}
+                              src={med.photoDataUrl || med.labelPhotoDataUrl}
                               alt={med.name}
                               className="h-full w-full object-cover"
                             />
+                            {med.labelPhotoDataUrl && med.photoDataUrl && (
+                              <span className="absolute bottom-0 right-0 rounded-tl-lg bg-indigo-700/90 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                2相
+                              </span>
+                            )}
                           </button>
                         ) : (
                           <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-200 bg-slate-100 text-teal-700">
@@ -979,7 +999,7 @@ export function TodayTab({
         </>
       )}
 
-      {/* Photo Lightbox Modal */}
+      {/* Photo Lightbox Modal (Supports switching between Pill Photo & Label Photo) */}
       {previewPhoto && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-5"
@@ -988,10 +1008,10 @@ export function TodayTab({
           aria-modal="true"
         >
           <div
-            className="w-full max-w-md rounded-3xl bg-white p-4 shadow-2xl"
+            className="w-full max-w-md rounded-3xl bg-white p-4 shadow-2xl space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-lg font-bold text-slate-900">{previewPhoto.title}</h3>
                 <p className="text-sm font-semibold text-teal-700">劑量：{previewPhoto.dosage}</p>
@@ -1005,8 +1025,40 @@ export function TodayTab({
                 <X className="w-6 h-6" />
               </button>
             </div>
+
+            {previewPhoto.pillSrc && previewPhoto.labelSrc && (
+              <div className="grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhoto({ ...previewPhoto, activeView: 'pill' })}
+                  className={`h-11 rounded-xl text-sm font-bold ${
+                    previewPhoto.activeView === 'pill'
+                      ? 'bg-white text-teal-800 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  💊 藥丸相片
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewPhoto({ ...previewPhoto, activeView: 'label' })}
+                  className={`h-11 rounded-xl text-sm font-bold ${
+                    previewPhoto.activeView === 'label'
+                      ? 'bg-white text-indigo-800 shadow-xs'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  🏷️ 藥袋標籤
+                </button>
+              </div>
+            )}
+
             <img
-              src={previewPhoto.src}
+              src={
+                previewPhoto.activeView === 'label'
+                  ? previewPhoto.labelSrc || previewPhoto.pillSrc
+                  : previewPhoto.pillSrc || previewPhoto.labelSrc
+              }
               alt={previewPhoto.title}
               className="w-full max-h-[60vh] rounded-2xl object-contain bg-slate-50"
             />
@@ -1149,8 +1201,8 @@ export function TodayTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
-          geminiApiKey={geminiApiKey}
-          onSaveGeminiApiKey={onSaveGeminiApiKey}
+          settings={settings}
+          onUpdateAISettings={(patch) => onUpdateSettings({ ...settings, ...patch })}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

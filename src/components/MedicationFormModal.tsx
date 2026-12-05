@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import {
   Camera,
   Clock,
+  FileText,
   Image as ImageIcon,
   Loader2,
   Pill,
@@ -10,7 +11,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { Medication } from '../types/health';
+import { AppSettings, Medication } from '../types/health';
 import {
   calculateDoseTimes,
   compressImageFile,
@@ -24,14 +25,14 @@ import {
 } from '../utils/healthHelpers';
 import {
   ParsedLabelResult,
-  scanLabelWithGemini,
+  scanLabelWithAI,
   scanLabelWithLocalOCR,
 } from '../utils/labelScanner';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
-  geminiApiKey?: string;
-  onSaveGeminiApiKey?: (key: string) => void;
+  settings?: AppSettings;
+  onUpdateAISettings?: (patch: Partial<AppSettings>) => void;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
@@ -58,8 +59,8 @@ const INTERVAL_OPTIONS = [
 
 export function MedicationFormModal({
   initialMed,
-  geminiApiKey,
-  onSaveGeminiApiKey,
+  settings,
+  onUpdateAISettings,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
@@ -84,20 +85,31 @@ export function MedicationFormModal({
     initialMed?.totalQuantity ? String(initialMed.totalQuantity) : ''
   );
   const [notes, setNotes] = useState(initialMed?.notes ?? '');
+
+  // Dual photos: 1. Pill photo, 2. Label/Bag photo
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(
     initialMed?.photoDataUrl
   );
-  const [photoLoading, setPhotoLoading] = useState(false);
-  const [scanningEngine, setScanningEngine] = useState<'gemini' | 'ocr' | null>(null);
+  const [labelPhotoDataUrl, setLabelPhotoDataUrl] = useState<string | undefined>(
+    initialMed?.labelPhotoDataUrl
+  );
+  const [photoLoadingTarget, setPhotoLoadingTarget] = useState<'pill' | 'label' | null>(null);
+
+  // Label Scanner states
+  const [scanningEngine, setScanningEngine] = useState<'ai' | 'ocr' | null>(null);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [scanBanner, setScanBanner] = useState<string>('');
   const [rawOcrText, setRawOcrText] = useState<string>('');
   const [showKeyPrompt, setShowKeyPrompt] = useState(false);
-  const [inlineApiKey, setInlineApiKey] = useState(geminiApiKey ?? '');
+  const [inlineApiKey, setInlineApiKey] = useState(
+    settings?.aiApiKey || settings?.geminiApiKey || ''
+  );
   const [error, setError] = useState('');
 
-  const cameraInputRef = useRef<HTMLInputElement>(null);
-  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const pillCameraRef = useRef<HTMLInputElement>(null);
+  const pillGalleryRef = useRef<HTMLInputElement>(null);
+  const labelCameraRef = useRef<HTMLInputElement>(null);
+  const labelGalleryRef = useRef<HTMLInputElement>(null);
 
   const handleSelectFrequency = (nextFreq: number) => {
     const nextInterval = getDefaultIntervalHours(nextFreq);
@@ -127,21 +139,32 @@ export function MedicationFormModal({
     }
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'pill' | 'label'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setPhotoLoading(true);
+    setPhotoLoadingTarget(target);
     setError('');
-    setScanBanner('');
-    setRawOcrText('');
+    if (target === 'label') {
+      setScanBanner('');
+      setRawOcrText('');
+    }
     try {
-      // Keep higher resolution (960px) so pill-bag text remains crisp for OCR & AI reading
-      const compressed = await compressImageFile(file, 960, 0.84);
-      setPhotoDataUrl(compressed);
+      // Pill photo: compact 560px; Label photo: crisp 1100px for OCR & AI reading
+      const maxDim = target === 'label' ? 1100 : 560;
+      const quality = target === 'label' ? 0.86 : 0.8;
+      const compressed = await compressImageFile(file, maxDim, quality);
+      if (target === 'pill') {
+        setPhotoDataUrl(compressed);
+      } else {
+        setLabelPhotoDataUrl(compressed);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : '處理相片失敗，請再試一次');
     } finally {
-      setPhotoLoading(false);
+      setPhotoLoadingTarget(null);
       e.target.value = '';
     }
   };
@@ -158,7 +181,9 @@ export function MedicationFormModal({
       filledFields.push('劑量');
     }
     const nextFreq = res.timesPerDay ?? timesPerDay;
-    const nextInterval = res.intervalHours ?? (res.timesPerDay ? getDefaultIntervalHours(res.timesPerDay) : intervalHours);
+    const nextInterval =
+      res.intervalHours ??
+      (res.timesPerDay ? getDefaultIntervalHours(res.timesPerDay) : intervalHours);
     if (res.timesPerDay || res.intervalHours) {
       setTimesPerDay(nextFreq);
       setIntervalHours(nextInterval);
@@ -177,34 +202,44 @@ export function MedicationFormModal({
       setRawOcrText(res.rawText);
     }
 
-    const engineLabel = res.engine === 'gemini' ? 'AI 智能辨識' : '本機 OCR 辨識';
+    const engineLabel = res.engine === 'ai' ? 'AI 智能辨識' : '增強版離線 OCR 辨識';
     if (filledFields.length > 0) {
       setScanBanner(
         `${engineLabel}完成（已自動填入：${filledFields.join('、')}）！請務必核對清楚所有數值再按「儲存藥物」。`
       );
     } else {
       setScanBanner(
-        `${engineLabel}未能自動配對到明確食藥指示，請確認相片文字清晰無反光，或手動點選以下欄位。`
+        `${engineLabel}未能自動配對到明確指示，請確保藥袋文字平放、光線充足無反光，或手動點選以下按鈕。`
       );
     }
   };
 
-  const handleScanGemini = async (overrideKey?: string) => {
-    if (!photoDataUrl) {
-      setError('請先影一張藥袋標籤相片或從相簿揀選。');
+  const handleScanAI = async (overrideKey?: string) => {
+    if (!labelPhotoDataUrl) {
+      setError('請先喺「藥物標籤／藥袋相片」拍攝或揀選藥袋相片。');
       return;
     }
-    const keyToUse = (overrideKey ?? geminiApiKey ?? inlineApiKey).trim();
+    const keyToUse = (
+      overrideKey ??
+      settings?.aiApiKey ??
+      settings?.geminiApiKey ??
+      inlineApiKey
+    ).trim();
     if (!keyToUse) {
       setShowKeyPrompt(true);
       return;
     }
     setShowKeyPrompt(false);
-    setScanningEngine('gemini');
+    setScanningEngine('ai');
     setError('');
     setScanBanner('');
     try {
-      const result = await scanLabelWithGemini(photoDataUrl, keyToUse);
+      const result = await scanLabelWithAI(labelPhotoDataUrl, {
+        provider: settings?.aiProvider || 'openrouter',
+        apiKey: keyToUse,
+        model: settings?.aiModel,
+        baseUrl: settings?.aiBaseUrl,
+      });
       applyParsedResult(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'AI 辨識失敗，請稍後再試。');
@@ -214,8 +249,8 @@ export function MedicationFormModal({
   };
 
   const handleScanLocalOCR = async () => {
-    if (!photoDataUrl) {
-      setError('請先影一張藥袋標籤相片或從相簿揀選。');
+    if (!labelPhotoDataUrl) {
+      setError('請先喺「藥物標籤／藥袋相片」拍攝或揀選藥袋相片。');
       return;
     }
     setScanningEngine('ocr');
@@ -223,10 +258,14 @@ export function MedicationFormModal({
     setError('');
     setScanBanner('');
     try {
-      const result = await scanLabelWithLocalOCR(photoDataUrl, setOcrProgress);
+      const result = await scanLabelWithLocalOCR(labelPhotoDataUrl, setOcrProgress);
       applyParsedResult(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '本機 OCR 辨識失敗，請確認網絡（首次需下載語言包）或改用人手輸入。');
+      setError(
+        err instanceof Error
+          ? err.message
+          : '本機 OCR 辨識失敗，請確認網絡（首次需下載語言包）或改用人手選擇。'
+      );
     } finally {
       setScanningEngine(null);
       setOcrProgress(0);
@@ -240,7 +279,7 @@ export function MedicationFormModal({
       return;
     }
     if (!dosage.trim()) {
-      setError('請輸入每次服用劑量（例如：1 粒、半粒）');
+      setError('請選擇或輸入每次服用劑量');
       return;
     }
     const cleanedTimes = doseTimes.map((t) => t || firstDoseTime || '08:00');
@@ -267,6 +306,7 @@ export function MedicationFormModal({
       doseTimes: cleanedTimes,
       notes: notes.trim() || undefined,
       photoDataUrl,
+      labelPhotoDataUrl,
       active: initialMed?.active ?? true,
       discontinuedAt: initialMed?.discontinuedAt,
       createdAt: initialMed?.createdAt ?? new Date().toISOString(),
@@ -279,7 +319,7 @@ export function MedicationFormModal({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={initialMed ? '修改藥物資料' : '新增常規藥物'}
+      aria-label={initialMed ? '修改藥物資料' : '新增藥物'}
     >
       <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl border border-slate-200">
         {/* Header */}
@@ -301,91 +341,181 @@ export function MedicationFormModal({
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          {/* Pill Photo Section */}
-          <div>
-            <label className="block font-bold text-slate-800 mb-2">
-              藥物相片{' '}
-              <span className="text-sm font-normal text-slate-500">
-                （影低藥丸或藥袋，方便認清楚）
-              </span>
+          {/* PHOTO 1: Pill Appearance Photo */}
+          <div className="rounded-2xl border-2 border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <label className="block font-bold text-slate-800">
+              1️⃣ 藥丸相片{' '}
+              <span className="text-sm font-normal text-slate-500">（影藥丸外形顏色，打卡時認藥用）</span>
             </label>
 
-            <div className="flex items-center gap-4">
+            <div className="flex items-center gap-3.5">
               {photoDataUrl ? (
-                <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border-2 border-teal-500 bg-slate-100">
+                <div className="relative h-22 w-22 shrink-0 overflow-hidden rounded-2xl border-2 border-teal-500 bg-white">
                   <img
                     src={photoDataUrl}
-                    alt="藥物相片預覽"
+                    alt="藥丸相片預覽"
                     className="h-full w-full object-cover"
                   />
                   <button
                     type="button"
                     onClick={() => setPhotoDataUrl(undefined)}
-                    className="absolute right-1 top-1 flex h-8 w-8 items-center justify-center rounded-full bg-red-600 text-white shadow"
-                    aria-label="移除相片"
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-white shadow"
+                    aria-label="移除藥丸相片"
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-3.5 h-3.5" />
                   </button>
                 </div>
               ) : (
-                <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 text-slate-400">
-                  <Pill className="w-10 h-10" />
+                <div className="flex h-22 w-22 shrink-0 items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white text-slate-400">
+                  <Pill className="w-9 h-9" />
                 </div>
               )}
 
-              <div className="flex flex-1 flex-col gap-2.5">
+              <div className="flex flex-1 flex-col gap-2">
                 <button
                   type="button"
-                  disabled={photoLoading}
-                  onClick={() => cameraInputRef.current?.click()}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-teal-600 px-4 text-base font-bold text-white shadow-xs active:bg-teal-700"
+                  disabled={photoLoadingTarget !== null}
+                  onClick={() => pillCameraRef.current?.click()}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-600 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-700"
                 >
-                  <Camera className="w-5 h-5" />
-                  {photoLoading ? '處理中...' : '即時影藥物相'}
+                  <Camera className="w-4 h-4" />
+                  {photoLoadingTarget === 'pill' ? '處理中...' : '影藥丸相'}
                 </button>
                 <button
                   type="button"
-                  disabled={photoLoading}
-                  onClick={() => galleryInputRef.current?.click()}
-                  className="flex h-12 items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-bold text-slate-700 active:bg-slate-100"
+                  disabled={photoLoadingTarget !== null}
+                  onClick={() => pillGalleryRef.current?.click()}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3 text-sm font-bold text-slate-700 active:bg-slate-100"
                 >
-                  <ImageIcon className="w-5 h-5" />
+                  <ImageIcon className="w-4 h-4" />
                   從相簿揀選
                 </button>
-
                 <input
-                  ref={cameraInputRef}
+                  ref={pillCameraRef}
                   type="file"
                   accept="image/*"
                   capture="environment"
-                  onChange={handleFileChange}
+                  onChange={(e) => handleFileChange(e, 'pill')}
                   className="hidden"
                 />
                 <input
-                  ref={galleryInputRef}
+                  ref={pillGalleryRef}
                   type="file"
                   accept="image/*"
-                  onChange={handleFileChange}
+                  onChange={(e) => handleFileChange(e, 'pill')}
+                  className="hidden"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* PHOTO 2: Medication Label / Bag Photo + Auto-Scan */}
+          <div className="rounded-2xl border-2 border-indigo-200 bg-indigo-50/50 p-3.5 space-y-3">
+            <label className="block font-bold text-indigo-950">
+              2️⃣ 藥物標籤／藥袋相片{' '}
+              <span className="text-sm font-normal text-indigo-800/80">
+                （影藥袋文字，可自動讀出食藥指示及留底查閱）
+              </span>
+            </label>
+
+            <div className="flex items-center gap-3.5">
+              {labelPhotoDataUrl ? (
+                <div className="relative h-22 w-22 shrink-0 overflow-hidden rounded-2xl border-2 border-indigo-500 bg-white">
+                  <img
+                    src={labelPhotoDataUrl}
+                    alt="藥物標籤相片預覽"
+                    className="h-full w-full object-cover"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLabelPhotoDataUrl(undefined);
+                      setScanBanner('');
+                      setRawOcrText('');
+                    }}
+                    className="absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full bg-red-600 text-white shadow"
+                    aria-label="移除藥物標籤相片"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <div className="flex h-22 w-22 shrink-0 items-center justify-center rounded-2xl border-2 border-dashed border-indigo-300 bg-white text-indigo-400">
+                  <FileText className="w-9 h-9" />
+                </div>
+              )}
+
+              <div className="flex flex-1 flex-col gap-2">
+                <button
+                  type="button"
+                  disabled={photoLoadingTarget !== null}
+                  onClick={() => labelCameraRef.current?.click()}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl bg-indigo-700 px-3 text-sm font-bold text-white shadow-xs active:bg-indigo-800"
+                >
+                  <Camera className="w-4 h-4" />
+                  {photoLoadingTarget === 'label' ? '處理中...' : '影藥袋標籤'}
+                </button>
+                <button
+                  type="button"
+                  disabled={photoLoadingTarget !== null}
+                  onClick={() => labelGalleryRef.current?.click()}
+                  className="flex h-11 items-center justify-center gap-2 rounded-xl border-2 border-indigo-300 bg-white px-3 text-sm font-bold text-indigo-900 active:bg-indigo-100"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  從相簿揀選標籤
+                </button>
+                <input
+                  ref={labelCameraRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={(e) => handleFileChange(e, 'label')}
+                  className="hidden"
+                />
+                <input
+                  ref={labelGalleryRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleFileChange(e, 'label')}
                   className="hidden"
                 />
               </div>
             </div>
 
-            {/* Auto-read Medication Label Section (Both Gemini AI & Local OCR) */}
-            {photoDataUrl && (
-              <div className="mt-3 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 p-3.5 space-y-2.5">
-                <p className="text-sm font-extrabold text-indigo-950">
-                  自動讀取藥袋標籤（自動填入藥名、劑量、次數及總粒數）：
+            {/* Auto-read Buttons when label photo exists */}
+            {labelPhotoDataUrl && (
+              <div className="space-y-2.5 pt-1 border-t border-indigo-200">
+                <p className="text-xs font-extrabold text-indigo-950">
+                  自動辨識藥袋文字（自動填入藥名、劑量、次數及總粒數）：
                 </p>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={scanningEngine !== null}
-                    onClick={() => handleScanGemini()}
-                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-3 text-sm font-bold text-white shadow-xs active:bg-indigo-800 disabled:opacity-60"
+                    onClick={handleScanLocalOCR}
+                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-800 disabled:opacity-60"
                   >
-                    {scanningEngine === 'gemini' ? (
+                    {scanningEngine === 'ocr' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        增強 OCR 中 {ocrProgress}%
+                      </>
+                    ) : (
+                      <>
+                        <ScanText className="w-4 h-4" />
+                        增強離線 OCR（免 Key）
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={scanningEngine !== null}
+                    onClick={() => handleScanAI()}
+                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-indigo-700 bg-white px-3 text-sm font-bold text-indigo-900 active:bg-indigo-100 disabled:opacity-60"
+                  >
+                    {scanningEngine === 'ai' ? (
                       <>
                         <Loader2 className="w-4 h-4 animate-spin" />
                         AI 辨識中...
@@ -393,60 +523,44 @@ export function MedicationFormModal({
                     ) : (
                       <>
                         <Sparkles className="w-4 h-4" />
-                        AI 智能讀標籤（最準）
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={scanningEngine !== null}
-                    onClick={handleScanLocalOCR}
-                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-indigo-700 bg-white px-3 text-sm font-bold text-indigo-900 active:bg-indigo-100 disabled:opacity-60"
-                  >
-                    {scanningEngine === 'ocr' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        本機辨識中 {ocrProgress}%
-                      </>
-                    ) : (
-                      <>
-                        <ScanText className="w-4 h-4" />
-                        本機 OCR（免 Key）
+                        AI 讀標籤（香港免 VPN）
                       </>
                     )}
                   </button>
                 </div>
 
-                {/* Inline Gemini API Key Prompt if not yet configured */}
+                {/* Inline OpenRouter Key Prompt if not yet configured */}
                 {showKeyPrompt && (
                   <div className="rounded-xl border border-indigo-300 bg-white p-3 space-y-2">
-                    <p className="text-xs font-bold text-slate-800">
-                      首次使用 AI 讀標籤需輸入免費 Gemini API Key（只存於你部手機）：
+                    <p className="text-xs font-bold text-slate-800 leading-relaxed">
+                      香港免 VPN 推薦用 <strong>OpenRouter</strong>（支援 Qwen2.5-VL 及 Gemini，唔使翻牆），只需貼上 API Key（只存本機）：
                     </p>
                     <input
                       type="password"
                       value={inlineApiKey}
                       onChange={(e) => setInlineApiKey(e.target.value)}
-                      placeholder="貼上 AIza... 開頭嘅 Gemini API Key"
+                      placeholder="貼上 sk-or-... 開頭嘅 OpenRouter Key"
                       className="h-11 w-full rounded-xl border-2 border-slate-300 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
                     />
                     <div className="flex items-center justify-between gap-2">
                       <a
-                        href="https://aistudio.google.com/apikey"
+                        href="https://openrouter.ai/keys"
                         target="_blank"
                         rel="noreferrer"
                         className="text-xs font-bold text-indigo-700 underline"
                       >
-                        免費申請 Key ↗
+                        香港直連申請 OpenRouter Key ↗
                       </a>
                       <button
                         type="button"
                         onClick={() => {
                           const trimmed = inlineApiKey.trim();
                           if (!trimmed) return;
-                          onSaveGeminiApiKey?.(trimmed);
-                          handleScanGemini(trimmed);
+                          onUpdateAISettings?.({
+                            aiProvider: settings?.aiProvider || 'openrouter',
+                            aiApiKey: trimmed,
+                          });
+                          handleScanAI(trimmed);
                         }}
                         className="h-10 rounded-xl bg-indigo-700 px-4 text-xs font-bold text-white"
                       >
@@ -544,9 +658,7 @@ export function MedicationFormModal({
 
           {/* Times Per Day */}
           <div>
-            <label className="block font-bold text-slate-800 mb-2">
-              每日服用次數 *
-            </label>
+            <label className="block font-bold text-slate-800 mb-2">每日服用次數 *</label>
             <div className="grid grid-cols-3 gap-2.5">
               {FREQUENCY_OPTIONS.map((freq) => {
                 const selected = timesPerDay === freq;
@@ -611,7 +723,7 @@ export function MedicationFormModal({
               </div>
             )}
 
-            {/* Calculated Dose Times Preview (and optional fine-tune) */}
+            {/* Calculated Dose Times Preview */}
             <div className="space-y-2 pt-1">
               <p className="text-sm font-bold text-teal-950">
                 每日食藥提醒時間（共 {doseTimes.length} 次，可按需要微調）：
@@ -682,17 +794,18 @@ export function MedicationFormModal({
               placeholder="或自行輸入總粒數（例如：45）"
               className="h-13 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
             />
-            {Number(totalQuantityStr) > 0 && (() => {
-              const perDose = parseDosageQuantity(dosage);
-              const daily = Number((perDose * timesPerDay).toFixed(1));
-              const days = daily > 0 ? Math.floor(Number(totalQuantityStr) / daily) : 0;
-              const runOut = shiftDateKey(toLocalDateKey(), days);
-              return (
-                <p className="rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-sm font-bold text-teal-900">
-                  每日共需 {daily} 粒，預計可食約 {days} 日（約 {formatDateHK(runOut)} 食完）
-                </p>
-              );
-            })()}
+            {Number(totalQuantityStr) > 0 &&
+              (() => {
+                const perDose = parseDosageQuantity(dosage);
+                const daily = Number((perDose * timesPerDay).toFixed(1));
+                const days = daily > 0 ? Math.floor(Number(totalQuantityStr) / daily) : 0;
+                const runOut = shiftDateKey(toLocalDateKey(), days);
+                return (
+                  <p className="rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-sm font-bold text-teal-900">
+                    每日共需 {daily} 粒，預計可食約 {days} 日（約 {formatDateHK(runOut)} 食完）
+                  </p>
+                );
+              })()}
           </div>
 
           {/* Notes */}

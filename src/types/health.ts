@@ -18,7 +18,10 @@ export interface Medication {
   intervalHours: number;
   /** 根據首次服用時間與每日次數計算（並可微調）嘅每次服用時間列表 */
   doseTimes: string[];
+  /** 藥丸相片（用於打卡時辨認藥丸外形顏色） */
   photoDataUrl?: string;
+  /** 藥物標籤／藥袋相片（用於留底查閱及自動辨識食藥指示） */
+  labelPhotoDataUrl?: string;
   notes?: string;
   active: boolean;
   discontinuedAt?: string;
@@ -53,12 +56,19 @@ export interface BloodPressureRecord {
   note?: string;
 }
 
+export type AIProviderType = 'openrouter' | 'custom' | 'gemini';
+
 export interface AppSettings {
   fontSize: 'normal' | 'large';
   remindersEnabled: boolean;
   soundEnabled: boolean;
   userName: string;
-  /** 選填：用家自備嘅 Gemini API Key，只存於本機 IndexedDB，用於 AI 讀取藥袋標籤 */
+  /** AI 辨識供應商：openrouter（香港免 VPN）、custom（OpenAI 兼容如 Qwen-VL）、gemini（需海外網絡） */
+  aiProvider?: AIProviderType;
+  aiApiKey?: string;
+  aiModel?: string;
+  aiBaseUrl?: string;
+  /** 兼容舊版欄位 */
   geminiApiKey?: string;
   seeded: boolean;
 }
