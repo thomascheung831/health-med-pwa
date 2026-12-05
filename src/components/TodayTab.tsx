@@ -20,7 +20,7 @@ import {
   StopCircle,
   X,
 } from 'lucide-react';
-import { AppSettings, MedLog, Medication } from '../types/health';
+import { MedLog, Medication } from '../types/health';
 import {
   EffectiveDoseSlot,
   MedStockInfo,
@@ -47,8 +47,6 @@ type MedViewMode = 'byTime' | 'byMed';
 interface TodayTabProps {
   medications: Medication[];
   medLogs: MedLog[];
-  settings: AppSettings;
-  onUpdateSettings: (next: AppSettings) => void;
   onToggleMedLog: (
     medId: string,
     doseIndex: number,
@@ -64,8 +62,6 @@ interface TodayTabProps {
 export function TodayTab({
   medications,
   medLogs,
-  settings,
-  onUpdateSettings,
   onToggleMedLog,
   onCheckInTimeGroup,
   onUpdateMedLogTime,
@@ -1201,8 +1197,6 @@ export function TodayTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
-          settings={settings}
-          onUpdateAISettings={(patch) => onUpdateSettings({ ...settings, ...patch })}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

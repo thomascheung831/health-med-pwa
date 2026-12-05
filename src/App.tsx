@@ -350,8 +350,6 @@ export default function App() {
           <TodayTab
             medications={medications}
             medLogs={medLogs}
-            settings={settings}
-            onUpdateSettings={handleUpdateSettings}
             onToggleMedLog={handleToggleMedLog}
             onCheckInTimeGroup={handleCheckInTimeGroup}
             onUpdateMedLogTime={handleUpdateMedLogTime}

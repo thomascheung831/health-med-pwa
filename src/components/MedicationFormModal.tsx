@@ -7,11 +7,10 @@ import {
   Loader2,
   Pill,
   ScanText,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { AppSettings, Medication } from '../types/health';
+import { Medication } from '../types/health';
 import {
   calculateDoseTimes,
   compressImageFile,
@@ -25,14 +24,11 @@ import {
 } from '../utils/healthHelpers';
 import {
   ParsedLabelResult,
-  scanLabelWithAI,
   scanLabelWithLocalOCR,
 } from '../utils/labelScanner';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
-  settings?: AppSettings;
-  onUpdateAISettings?: (patch: Partial<AppSettings>) => void;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
@@ -59,8 +55,6 @@ const INTERVAL_OPTIONS = [
 
 export function MedicationFormModal({
   initialMed,
-  settings,
-  onUpdateAISettings,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
@@ -95,15 +89,11 @@ export function MedicationFormModal({
   );
   const [photoLoadingTarget, setPhotoLoadingTarget] = useState<'pill' | 'label' | null>(null);
 
-  // Label Scanner states
-  const [scanningEngine, setScanningEngine] = useState<'ai' | 'ocr' | null>(null);
+  // Local OCR Scanner states
+  const [isScanningOCR, setIsScanningOCR] = useState(false);
   const [ocrProgress, setOcrProgress] = useState<number>(0);
   const [scanBanner, setScanBanner] = useState<string>('');
   const [rawOcrText, setRawOcrText] = useState<string>('');
-  const [showKeyPrompt, setShowKeyPrompt] = useState(false);
-  const [inlineApiKey, setInlineApiKey] = useState(
-    settings?.aiApiKey || settings?.geminiApiKey || ''
-  );
   const [error, setError] = useState('');
 
   const pillCameraRef = useRef<HTMLInputElement>(null);
@@ -202,49 +192,14 @@ export function MedicationFormModal({
       setRawOcrText(res.rawText);
     }
 
-    const engineLabel = res.engine === 'ai' ? 'AI 智能辨識' : '增強版離線 OCR 辨識';
     if (filledFields.length > 0) {
       setScanBanner(
-        `${engineLabel}完成（已自動填入：${filledFields.join('、')}）！請務必核對清楚所有數值再按「儲存藥物」。`
+        `辨識完成（已自動填入：${filledFields.join('、')}）！請務必核對清楚所有數值再按「儲存藥物」。`
       );
     } else {
       setScanBanner(
-        `${engineLabel}未能自動配對到明確指示，請確保藥袋文字平放、光線充足無反光，或手動點選以下按鈕。`
+        '未能自動配對到明確指示，請確保藥袋文字平放、光線充足無反光，或直接點選以下按鈕。'
       );
-    }
-  };
-
-  const handleScanAI = async (overrideKey?: string) => {
-    if (!labelPhotoDataUrl) {
-      setError('請先喺「藥物標籤／藥袋相片」拍攝或揀選藥袋相片。');
-      return;
-    }
-    const keyToUse = (
-      overrideKey ??
-      settings?.aiApiKey ??
-      settings?.geminiApiKey ??
-      inlineApiKey
-    ).trim();
-    if (!keyToUse) {
-      setShowKeyPrompt(true);
-      return;
-    }
-    setShowKeyPrompt(false);
-    setScanningEngine('ai');
-    setError('');
-    setScanBanner('');
-    try {
-      const result = await scanLabelWithAI(labelPhotoDataUrl, {
-        provider: settings?.aiProvider || 'openrouter',
-        apiKey: keyToUse,
-        model: settings?.aiModel,
-        baseUrl: settings?.aiBaseUrl,
-      });
-      applyParsedResult(result);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'AI 辨識失敗，請稍後再試。');
-    } finally {
-      setScanningEngine(null);
     }
   };
 
@@ -253,7 +208,7 @@ export function MedicationFormModal({
       setError('請先喺「藥物標籤／藥袋相片」拍攝或揀選藥袋相片。');
       return;
     }
-    setScanningEngine('ocr');
+    setIsScanningOCR(true);
     setOcrProgress(5);
     setError('');
     setScanBanner('');
@@ -264,10 +219,10 @@ export function MedicationFormModal({
       setError(
         err instanceof Error
           ? err.message
-          : '本機 OCR 辨識失敗，請確認網絡（首次需下載語言包）或改用人手選擇。'
+          : '本機 OCR 辨識失敗，請確認網絡（首次需下載中文語言包）或改用人手選擇。'
       );
     } finally {
-      setScanningEngine(null);
+      setIsScanningOCR(false);
       setOcrProgress(0);
     }
   };
@@ -482,93 +437,27 @@ export function MedicationFormModal({
               </div>
             </div>
 
-            {/* Auto-read Buttons when label photo exists */}
+            {/* Auto-read Button (Free Local OCR) */}
             {labelPhotoDataUrl && (
               <div className="space-y-2.5 pt-1 border-t border-indigo-200">
-                <p className="text-xs font-extrabold text-indigo-950">
-                  自動辨識藥袋文字（自動填入藥名、劑量、次數及總粒數）：
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={scanningEngine !== null}
-                    onClick={handleScanLocalOCR}
-                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-800 disabled:opacity-60"
-                  >
-                    {scanningEngine === 'ocr' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        增強 OCR 中 {ocrProgress}%
-                      </>
-                    ) : (
-                      <>
-                        <ScanText className="w-4 h-4" />
-                        增強離線 OCR（免 Key）
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={scanningEngine !== null}
-                    onClick={() => handleScanAI()}
-                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-indigo-700 bg-white px-3 text-sm font-bold text-indigo-900 active:bg-indigo-100 disabled:opacity-60"
-                  >
-                    {scanningEngine === 'ai' ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        AI 辨識中...
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        AI 讀標籤（香港免 VPN）
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* Inline OpenRouter Key Prompt if not yet configured */}
-                {showKeyPrompt && (
-                  <div className="rounded-xl border border-indigo-300 bg-white p-3 space-y-2">
-                    <p className="text-xs font-bold text-slate-800 leading-relaxed">
-                      香港免 VPN 推薦用 <strong>OpenRouter</strong>（支援 Qwen2.5-VL 及 Gemini，唔使翻牆），只需貼上 API Key（只存本機）：
-                    </p>
-                    <input
-                      type="password"
-                      value={inlineApiKey}
-                      onChange={(e) => setInlineApiKey(e.target.value)}
-                      placeholder="貼上 sk-or-... 開頭嘅 OpenRouter Key"
-                      className="h-11 w-full rounded-xl border-2 border-slate-300 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
-                    />
-                    <div className="flex items-center justify-between gap-2">
-                      <a
-                        href="https://openrouter.ai/keys"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-xs font-bold text-indigo-700 underline"
-                      >
-                        香港直連申請 OpenRouter Key ↗
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const trimmed = inlineApiKey.trim();
-                          if (!trimmed) return;
-                          onUpdateAISettings?.({
-                            aiProvider: settings?.aiProvider || 'openrouter',
-                            aiApiKey: trimmed,
-                          });
-                          handleScanAI(trimmed);
-                        }}
-                        className="h-10 rounded-xl bg-indigo-700 px-4 text-xs font-bold text-white"
-                      >
-                        儲存並立即辨識
-                      </button>
-                    </div>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  disabled={isScanningOCR}
+                  onClick={handleScanLocalOCR}
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 text-sm font-bold text-white shadow-xs active:bg-teal-800 disabled:opacity-60"
+                >
+                  {isScanningOCR ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      正在辨識藥袋文字... {ocrProgress}%
+                    </>
+                  ) : (
+                    <>
+                      <ScanText className="w-4 h-4" />
+                      自動讀取藥袋標籤（免費離線辨識）
+                    </>
+                  )}
+                </button>
 
                 {scanBanner && (
                   <p className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-950 leading-relaxed">
@@ -579,7 +468,7 @@ export function MedicationFormModal({
                 {rawOcrText && (
                   <details className="text-xs text-slate-600">
                     <summary className="cursor-pointer font-bold text-indigo-800">
-                      查看本機 OCR 讀出嘅原始文字
+                      查看辨識出嘅原始文字
                     </summary>
                     <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white p-2 border border-slate-200 text-[11px]">
                       {rawOcrText}

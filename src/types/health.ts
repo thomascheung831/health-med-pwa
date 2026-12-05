@@ -56,20 +56,11 @@ export interface BloodPressureRecord {
   note?: string;
 }
 
-export type AIProviderType = 'openrouter' | 'custom' | 'gemini';
-
 export interface AppSettings {
   fontSize: 'normal' | 'large';
   remindersEnabled: boolean;
   soundEnabled: boolean;
   userName: string;
-  /** AI 辨識供應商：openrouter（香港免 VPN）、custom（OpenAI 兼容如 Qwen-VL）、gemini（需海外網絡） */
-  aiProvider?: AIProviderType;
-  aiApiKey?: string;
-  aiModel?: string;
-  aiBaseUrl?: string;
-  /** 兼容舊版欄位 */
-  geminiApiKey?: string;
   seeded: boolean;
 }
 
