@@ -14,6 +14,16 @@ interface MedicationFormModalProps {
   onClose: () => void;
 }
 
+const DOSAGE_OPTIONS = [
+  '半粒',
+  '1 粒',
+  '1 粒半',
+  '2 粒',
+  '3 粒',
+  '1 包',
+  '5ml（1 匙）',
+  '10ml（2 匙）',
+];
 const FREQUENCY_OPTIONS = [1, 2, 3, 4, 5, 6];
 const INTERVAL_OPTIONS = [
   { hours: 3, label: '每 3 小時' },
@@ -29,7 +39,11 @@ export function MedicationFormModal({
   onClose,
 }: MedicationFormModalProps) {
   const [name, setName] = useState(initialMed?.name ?? '');
-  const [dosage, setDosage] = useState(initialMed?.dosage ?? '1 粒');
+  const initialDosage = initialMed?.dosage ?? '1 粒';
+  const [dosage, setDosage] = useState(initialDosage);
+  const [isCustomDosage, setIsCustomDosage] = useState(
+    Boolean(initialMed?.dosage && !DOSAGE_OPTIONS.includes(initialMed.dosage))
+  );
   const [timesPerDay, setTimesPerDay] = useState<number>(initialMed?.timesPerDay ?? 1);
   const [firstDoseTime, setFirstDoseTime] = useState<string>(
     initialMed?.firstDoseTime ?? '08:00'
@@ -234,17 +248,57 @@ export function MedicationFormModal({
             />
           </div>
 
-          {/* Dosage */}
+          {/* Dosage (Button Selector for Elderly Accessibility) */}
           <div>
-            <label className="block font-bold text-slate-800 mb-1.5">每次劑量 *</label>
-            <input
-              type="text"
-              value={dosage}
-              onChange={(e) => setDosage(e.target.value)}
-              placeholder="例如：1 粒（5mg）、半粒、10ml"
-              className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-lg font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
-              required
-            />
+            <label className="block font-bold text-slate-800 mb-2">每次劑量 *</label>
+            <div className="grid grid-cols-3 gap-2.5">
+              {DOSAGE_OPTIONS.map((opt) => {
+                const selected = !isCustomDosage && dosage === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      setIsCustomDosage(false);
+                      setDosage(opt);
+                    }}
+                    className={`h-13 rounded-2xl border-2 px-2 font-extrabold transition ${
+                      selected
+                        ? 'border-teal-600 bg-teal-50 text-teal-900 shadow-xs'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsCustomDosage(true);
+                  if (DOSAGE_OPTIONS.includes(dosage)) {
+                    setDosage('');
+                  }
+                }}
+                className={`h-13 rounded-2xl border-2 px-2 font-extrabold transition ${
+                  isCustomDosage
+                    ? 'border-teal-600 bg-teal-50 text-teal-900 shadow-xs'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                其他
+              </button>
+            </div>
+            {isCustomDosage && (
+              <input
+                type="text"
+                value={dosage}
+                onChange={(e) => setDosage(e.target.value)}
+                placeholder="請輸入自訂劑量（例如：4 粒、15ml）"
+                className="mt-2.5 h-13 w-full rounded-2xl border-2 border-teal-400 bg-white px-4 text-base font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+                required
+              />
+            )}
           </div>
 
           {/* Times Per Day */}

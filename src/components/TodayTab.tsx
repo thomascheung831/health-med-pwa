@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
-  HeartPulse,
   Pencil,
   Pill,
   Plus,
@@ -15,12 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import {
-  BloodPressureRecord,
   MedLog,
   Medication,
 } from '../types/health';
 import {
-  classifyBP,
   formatDateHK,
   formatTimeHHMM,
   getClockPeriodLabel,
@@ -38,7 +35,6 @@ export interface DoseTarget {
 interface TodayTabProps {
   medications: Medication[];
   medLogs: MedLog[];
-  bpRecords: BloodPressureRecord[];
   onToggleMedLog: (
     medId: string,
     doseIndex: number,
@@ -49,18 +45,15 @@ interface TodayTabProps {
   onCheckInTimeGroup: (doses: DoseTarget[], dateKey: string) => void;
   onUpdateMedLogTime: (log: MedLog, newTimeHHMM: string) => void;
   onSaveMedication: (med: Medication) => void;
-  onOpenBPModal: () => void;
 }
 
 export function TodayTab({
   medications,
   medLogs,
-  bpRecords,
   onToggleMedLog,
   onCheckInTimeGroup,
   onUpdateMedLogTime,
   onSaveMedication,
-  onOpenBPModal,
 }: TodayTabProps) {
   const todayKey = toLocalDateKey();
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
@@ -141,19 +134,6 @@ export function TodayTab({
       return nowMin >= slotMin - 15;
     });
   }, [isToday, timeGroups]);
-
-  // Latest BP record for selectedDate (or overall latest)
-  const latestBP = useMemo(() => {
-    const sorted = [...bpRecords].sort(
-      (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
-    );
-    const sameDay = sorted.find((r) => toLocalDateKey(new Date(r.measuredAt)) === selectedDate);
-    return { record: sameDay ?? sorted[0] ?? null, isSameDay: Boolean(sameDay) };
-  }, [bpRecords, selectedDate]);
-
-  const latestBPStatus = latestBP.record
-    ? classifyBP(latestBP.record.systolic, latestBP.record.diastolic)
-    : null;
 
   const openTimeEditor = (
     med: Medication,
@@ -247,83 +227,34 @@ export function TodayTab({
         </div>
       )}
 
-      {/* Progress & Quick BP Card */}
-      <div className="grid grid-cols-1 gap-4">
-        {/* Daily Med Progress Summary */}
-        <div className="rounded-3xl bg-gradient-to-br from-teal-700 to-teal-800 p-5 text-white shadow-md">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-teal-100 text-sm font-medium">
-                {isToday ? '今日食藥進度' : `${formatDateHK(selectedDate)} 食藥進度`}
-              </p>
-              <p className="text-3xl font-extrabold mt-1">
-                {totalTaken}{' '}
-                <span className="text-xl font-semibold text-teal-200">/ {totalScheduled} 次</span>
-              </p>
-            </div>
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 text-xl font-extrabold">
-              {progressPct}%
-            </div>
-          </div>
-          <div className="mt-4 h-3.5 w-full overflow-hidden rounded-full bg-teal-950/40">
-            <div
-              className="h-full rounded-full bg-emerald-300 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
-          {totalScheduled > 0 && totalTaken === totalScheduled && (
-            <p className="mt-3 flex items-center gap-1.5 text-sm font-bold text-emerald-200">
-              <CheckCircle2 className="w-5 h-5" />
-              好叻！今日所有常規藥物已經食齊！
+      {/* Daily Med Progress Summary */}
+      <div className="rounded-3xl bg-gradient-to-br from-teal-700 to-teal-800 p-5 text-white shadow-md">
+        <div className="flex items-center justify-between">
+          <div>
+            <p className="text-teal-100 text-sm font-medium">
+              {isToday ? '今日食藥進度' : `${formatDateHK(selectedDate)} 食藥進度`}
             </p>
-          )}
-        </div>
-
-        {/* Quick Blood Pressure Card */}
-        <div className="rounded-3xl bg-white p-4 shadow-sm border-2 border-slate-200">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
-                <HeartPulse className="w-7 h-7" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-sm font-semibold text-slate-500">
-                  {latestBP.record
-                    ? latestBP.isSameDay
-                      ? `當日血壓 (${formatTimeHHMM(latestBP.record.measuredAt)})`
-                      : '最近一次血壓'
-                    : '血壓與脈搏'}
-                </p>
-                {latestBP.record && latestBPStatus ? (
-                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
-                    <span className="text-xl font-extrabold text-slate-900">
-                      {latestBP.record.systolic}/{latestBP.record.diastolic}
-                    </span>
-                    <span className="text-sm text-slate-600">
-                      脈搏 {latestBP.record.pulse}
-                    </span>
-                    <span
-                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${latestBPStatus.badgeClass}`}
-                    >
-                      {latestBPStatus.shortLabel}
-                    </span>
-                  </div>
-                ) : (
-                  <p className="text-base font-bold text-slate-700 mt-0.5">暫未有血壓紀錄</p>
-                )}
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onOpenBPModal}
-              className="flex h-13 shrink-0 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 font-bold text-white shadow-sm hover:bg-rose-700 active:scale-95"
-            >
-              <Plus className="w-5 h-5" />
-              記血壓
-            </button>
+            <p className="text-3xl font-extrabold mt-1">
+              {totalTaken}{' '}
+              <span className="text-xl font-semibold text-teal-200">/ {totalScheduled} 次</span>
+            </p>
+          </div>
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 text-xl font-extrabold">
+            {progressPct}%
           </div>
         </div>
+        <div className="mt-4 h-3.5 w-full overflow-hidden rounded-full bg-teal-950/40">
+          <div
+            className="h-full rounded-full bg-emerald-300 transition-all duration-300"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+        {totalScheduled > 0 && totalTaken === totalScheduled && (
+          <p className="mt-3 flex items-center gap-1.5 text-sm font-bold text-emerald-200">
+            <CheckCircle2 className="w-5 h-5" />
+            好叻！今日所有常規藥物已經食齊！
+          </p>
+        )}
       </div>
 
       {/* Quick Add Medication Button (Always accessible on Today page) */}

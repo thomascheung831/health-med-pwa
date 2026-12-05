@@ -350,15 +350,10 @@ export default function App() {
           <TodayTab
             medications={medications}
             medLogs={medLogs}
-            bpRecords={bpRecords}
             onToggleMedLog={handleToggleMedLog}
             onCheckInTimeGroup={handleCheckInTimeGroup}
             onUpdateMedLogTime={handleUpdateMedLogTime}
             onSaveMedication={handleSaveMedication}
-            onOpenBPModal={() => {
-              setEditingBP(null);
-              setShowBPModal(true);
-            }}
           />
         )}
 
@@ -416,7 +411,7 @@ export default function App() {
             <CheckSquare
               className={`w-7 h-7 ${activeTab === 'today' ? 'stroke-[2.5]' : 'stroke-2'}`}
             />
-            <span className="mt-1 text-sm font-extrabold">今日打卡</span>
+            <span className="mt-1 text-sm font-extrabold">食藥紀錄</span>
           </button>
 
           <button
