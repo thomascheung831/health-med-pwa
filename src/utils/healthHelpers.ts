@@ -1,4 +1,62 @@
-import { BloodPressureRecord, MedLog, Medication, TIME_SLOT_MAP } from '../types/health';
+import { BloodPressureRecord, MedLog, Medication } from '../types/health';
+
+/**
+ * 根據每日服用次數提供最符合日常作息嘅預設相隔小時數
+ */
+export function getDefaultIntervalHours(timesPerDay: number): number {
+  if (timesPerDay <= 1) return 24;
+  if (timesPerDay === 2) return 12;
+  if (timesPerDay === 3) return 6;
+  if (timesPerDay === 4) return 4;
+  return 3;
+}
+
+/**
+ * 根據「首次服用時間」、「每日服用次數」及「相隔小時數」自動計算每次食藥時間 (HH:mm)
+ */
+export function calculateDoseTimes(
+  firstDoseTime: string,
+  timesPerDay: number,
+  intervalHours: number
+): string[] {
+  const [hhStr, mmStr] = (firstDoseTime || '08:00').split(':');
+  const startMin = (Number(hhStr) || 0) * 60 + (Number(mmStr) || 0);
+  const count = Math.max(1, Math.min(8, Math.round(timesPerDay || 1)));
+  const stepMin = Math.max(30, Math.round((intervalHours || getDefaultIntervalHours(count)) * 60));
+
+  const result: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const totalMin = (startMin + i * stepMin) % (24 * 60);
+    const hh = String(Math.floor(totalMin / 60)).padStart(2, '0');
+    const mm = String(totalMin % 60).padStart(2, '0');
+    result.push(`${hh}:${mm}`);
+  }
+  return result;
+}
+
+/**
+ * 根據時鐘時間回傳友善時段標籤（僅作視覺參考，不限制服藥排程）
+ */
+export function getClockPeriodLabel(hhmm: string): {
+  label: string;
+  badgeBg: string;
+  badgeText: string;
+} {
+  const hour = Number((hhmm || '08:00').split(':')[0]) || 0;
+  if (hour >= 5 && hour < 11) {
+    return { label: '早上', badgeBg: 'bg-orange-100', badgeText: 'text-orange-900' };
+  }
+  if (hour >= 11 && hour < 14) {
+    return { label: '中午', badgeBg: 'bg-teal-100', badgeText: 'text-teal-900' };
+  }
+  if (hour >= 14 && hour < 18) {
+    return { label: '下午', badgeBg: 'bg-amber-100', badgeText: 'text-amber-900' };
+  }
+  if (hour >= 18 && hour < 22) {
+    return { label: '晚上', badgeBg: 'bg-indigo-100', badgeText: 'text-indigo-900' };
+  }
+  return { label: '深夜 / 睡前', badgeBg: 'bg-purple-100', badgeText: 'text-purple-900' };
+}
 
 export type BPLevel = 'normal' | 'elevated' | 'high' | 'low';
 
@@ -240,17 +298,17 @@ export function exportHealthCSV(
 
   lines.push('');
   lines.push('=== 食藥打卡紀錄 ===');
-  lines.push(['日期', '服用時段', '藥物名稱', '劑量', '實際食藥時間', '備註'].join(','));
+  lines.push(['日期', '預定時間', '次序', '藥物名稱', '劑量', '實際食藥時間', '備註'].join(','));
   const sortedLogs = [...medLogs].sort(
     (a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime()
   );
   for (const log of sortedLogs) {
     const med = medMap.get(log.medicationId);
-    const slotLabel = TIME_SLOT_MAP[log.slot]?.label ?? log.slot;
     lines.push(
       [
         escape(log.date),
-        escape(slotLabel),
+        escape(log.scheduledTime || '--:--'),
+        escape(`第 ${(log.doseIndex ?? 0) + 1} 次`),
         escape(med?.name ?? '已刪除藥物'),
         escape(med?.dosage ?? ''),
         escape(formatTimeHHMM(log.takenAt)),

@@ -1,37 +1,47 @@
 import React, { useRef, useState } from 'react';
 import { Camera, Clock, Image as ImageIcon, Pill, Trash2, X } from 'lucide-react';
-import { Medication, TIME_SLOTS, TIME_SLOT_MAP, TimeSlotId } from '../types/health';
-import { compressImageFile, generateId } from '../utils/healthHelpers';
-import { SlotIcon } from './SlotIcon';
+import { Medication } from '../types/health';
+import {
+  calculateDoseTimes,
+  compressImageFile,
+  generateId,
+  getDefaultIntervalHours,
+} from '../utils/healthHelpers';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
-  defaultSlotTimes?: Record<TimeSlotId, string>;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
 
+const FREQUENCY_OPTIONS = [1, 2, 3, 4, 5, 6];
+const INTERVAL_OPTIONS = [
+  { hours: 3, label: '每 3 小時' },
+  { hours: 4, label: '每 4 小時' },
+  { hours: 6, label: '每 6 小時' },
+  { hours: 8, label: '每 8 小時' },
+  { hours: 12, label: '每 12 小時' },
+];
+
 export function MedicationFormModal({
   initialMed,
-  defaultSlotTimes,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
   const [name, setName] = useState(initialMed?.name ?? '');
   const [dosage, setDosage] = useState(initialMed?.dosage ?? '1 粒');
-  const [slots, setSlots] = useState<TimeSlotId[]>(
-    initialMed?.slots ?? ['morning_after']
+  const [timesPerDay, setTimesPerDay] = useState<number>(initialMed?.timesPerDay ?? 1);
+  const [firstDoseTime, setFirstDoseTime] = useState<string>(
+    initialMed?.firstDoseTime ?? '08:00'
   );
-  const [slotTimes, setSlotTimes] = useState<Partial<Record<TimeSlotId, string>>>(() => {
-    const initial: Partial<Record<TimeSlotId, string>> = {};
-    for (const s of TIME_SLOTS) {
-      initial[s.id] =
-        initialMed?.slotTimes?.[s.id] ||
-        defaultSlotTimes?.[s.id] ||
-        s.defaultTime;
-    }
-    return initial;
-  });
+  const [intervalHours, setIntervalHours] = useState<number>(
+    initialMed?.intervalHours ?? getDefaultIntervalHours(initialMed?.timesPerDay ?? 1)
+  );
+  const [doseTimes, setDoseTimes] = useState<string[]>(() =>
+    initialMed?.doseTimes?.length
+      ? initialMed.doseTimes
+      : calculateDoseTimes('08:00', 1, 24)
+  );
   const [notes, setNotes] = useState(initialMed?.notes ?? '');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(
     initialMed?.photoDataUrl
@@ -42,14 +52,32 @@ export function MedicationFormModal({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
-  const toggleSlot = (slotId: TimeSlotId) => {
-    setSlots((prev) =>
-      prev.includes(slotId) ? prev.filter((s) => s !== slotId) : [...prev, slotId]
-    );
+  const handleSelectFrequency = (nextFreq: number) => {
+    const nextInterval = getDefaultIntervalHours(nextFreq);
+    setTimesPerDay(nextFreq);
+    setIntervalHours(nextInterval);
+    setDoseTimes(calculateDoseTimes(firstDoseTime, nextFreq, nextInterval));
   };
 
-  const handleSlotTimeChange = (slotId: TimeSlotId, value: string) => {
-    setSlotTimes((prev) => ({ ...prev, [slotId]: value }));
+  const handleFirstDoseTimeChange = (nextTime: string) => {
+    setFirstDoseTime(nextTime);
+    setDoseTimes(calculateDoseTimes(nextTime, timesPerDay, intervalHours));
+  };
+
+  const handleSelectInterval = (nextInterval: number) => {
+    setIntervalHours(nextInterval);
+    setDoseTimes(calculateDoseTimes(firstDoseTime, timesPerDay, nextInterval));
+  };
+
+  const handleSingleDoseTimeChange = (index: number, value: string) => {
+    setDoseTimes((prev) => {
+      const next = [...prev];
+      next[index] = value;
+      return next;
+    });
+    if (index === 0) {
+      setFirstDoseTime(value);
+    }
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -78,20 +106,15 @@ export function MedicationFormModal({
       setError('請輸入每次服用劑量（例如：1 粒、半粒）');
       return;
     }
-    if (slots.length === 0) {
-      setError('請最少揀選一個服用時段');
-      return;
-    }
-    const selectedSlotTimes: Partial<Record<TimeSlotId, string>> = {};
-    for (const s of slots) {
-      selectedSlotTimes[s] = slotTimes[s] || TIME_SLOT_MAP[s].defaultTime;
-    }
+    const cleanedTimes = doseTimes.map((t) => t || firstDoseTime || '08:00');
     const med: Medication = {
       id: initialMed?.id ?? generateId('med'),
       name: name.trim(),
       dosage: dosage.trim(),
-      slots,
-      slotTimes: selectedSlotTimes,
+      timesPerDay,
+      firstDoseTime: cleanedTimes[0] || firstDoseTime || '08:00',
+      intervalHours,
+      doseTimes: cleanedTimes,
       notes: notes.trim() || undefined,
       photoDataUrl,
       active: initialMed?.active ?? true,
@@ -113,7 +136,7 @@ export function MedicationFormModal({
           <div className="flex items-center gap-2.5">
             <Pill className="w-7 h-7" />
             <h2 className="text-xl font-bold">
-              {initialMed ? '修改藥物資料' : '新增常規藥物'}
+              {initialMed ? '修改藥物資料' : '新增藥物'}
             </h2>
           </div>
           <button
@@ -130,7 +153,10 @@ export function MedicationFormModal({
           {/* Pill Photo Section */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">
-              藥物相片 <span className="text-sm font-normal text-slate-500">（影低藥丸或藥袋，方便認清楚）</span>
+              藥物相片{' '}
+              <span className="text-sm font-normal text-slate-500">
+                （影低藥丸或藥袋，方便認清楚）
+              </span>
             </label>
 
             <div className="flex items-center gap-4">
@@ -221,67 +247,112 @@ export function MedicationFormModal({
             />
           </div>
 
-          {/* Time Slots */}
+          {/* Times Per Day */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">
-              每日服用時段 * <span className="text-sm font-normal text-slate-500">（可複選）</span>
+              每日服用次數 *
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {TIME_SLOTS.map((slot) => {
-                const selected = slots.includes(slot.id);
+            <div className="grid grid-cols-3 gap-2.5">
+              {FREQUENCY_OPTIONS.map((freq) => {
+                const selected = timesPerDay === freq;
                 return (
                   <button
-                    key={slot.id}
+                    key={freq}
                     type="button"
-                    onClick={() => toggleSlot(slot.id)}
-                    className={`flex h-14 items-center justify-center gap-2 rounded-2xl border-2 px-3 font-bold transition ${
+                    onClick={() => handleSelectFrequency(freq)}
+                    className={`h-13 rounded-2xl border-2 font-extrabold transition ${
                       selected
                         ? 'border-teal-600 bg-teal-50 text-teal-900 shadow-xs'
-                        : 'border-slate-300 bg-white text-slate-600'
+                        : 'border-slate-300 bg-white text-slate-700'
                     }`}
                   >
-                    <SlotIcon slot={slot.id} className="w-5 h-5 shrink-0" />
-                    <span>{slot.label}</span>
+                    每日 {freq} 次
                   </button>
                 );
               })}
             </div>
+          </div>
 
-            {/* Per-slot exact intake time pickers */}
-            {slots.length > 0 && (
-              <div className="mt-3 rounded-2xl border-2 border-teal-200 bg-teal-50/60 p-3.5 space-y-2.5">
-                <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
-                  <Clock className="w-4 h-4 text-teal-700" />
-                  設定食藥時間（可自行修改）
-                </p>
-                {TIME_SLOTS.filter((s) => slots.includes(s.id)).map((slot) => (
+          {/* First Dose Time & Interval */}
+          <div className="rounded-2xl border-2 border-teal-200 bg-teal-50/60 p-4 space-y-4">
+            <div>
+              <label className="flex items-center gap-1.5 font-bold text-teal-950 mb-1.5">
+                <Clock className="w-5 h-5 text-teal-700" />
+                首次服用時間 *
+              </label>
+              <input
+                type="time"
+                value={firstDoseTime}
+                onChange={(e) => handleFirstDoseTimeChange(e.target.value)}
+                className="h-14 w-full rounded-2xl border-2 border-teal-300 bg-white px-4 text-xl font-extrabold text-slate-900 focus:border-teal-600 focus:outline-none"
+                required
+              />
+            </div>
+
+            {timesPerDay > 1 && (
+              <div>
+                <label className="block text-sm font-bold text-teal-950 mb-2">
+                  每次相隔時間（自動計出其餘提醒時間）
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  {INTERVAL_OPTIONS.map((opt) => {
+                    const selected = intervalHours === opt.hours;
+                    return (
+                      <button
+                        key={opt.hours}
+                        type="button"
+                        onClick={() => handleSelectInterval(opt.hours)}
+                        className={`h-11 rounded-xl border-2 px-3.5 text-sm font-bold transition ${
+                          selected
+                            ? 'border-teal-700 bg-teal-700 text-white'
+                            : 'border-teal-200 bg-white text-teal-900'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Calculated Dose Times Preview (and optional fine-tune) */}
+            <div className="space-y-2 pt-1">
+              <p className="text-sm font-bold text-teal-950">
+                每日食藥提醒時間（共 {doseTimes.length} 次，可按需要微調）：
+              </p>
+              <div className="space-y-2">
+                {doseTimes.map((t, idx) => (
                   <div
-                    key={slot.id}
-                    className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 border border-teal-200"
+                    key={idx}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-teal-200 bg-white px-3.5 py-2"
                   >
-                    <span className="font-bold text-slate-800">{slot.label}</span>
+                    <span className="font-bold text-slate-800">
+                      第 {idx + 1} 次{idx === 0 ? '（首次）' : ''}
+                    </span>
                     <input
                       type="time"
-                      value={slotTimes[slot.id] || slot.defaultTime}
-                      onChange={(e) => handleSlotTimeChange(slot.id, e.target.value)}
+                      value={t}
+                      onChange={(e) => handleSingleDoseTimeChange(idx, e.target.value)}
                       className="h-11 rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
                     />
                   </div>
                 ))}
               </div>
-            )}
+            </div>
           </div>
 
           {/* Notes */}
           <div>
             <label className="block font-bold text-slate-800 mb-1.5">
-              服藥備註 <span className="text-sm font-normal text-slate-500">（選填）</span>
+              服藥備註{' '}
+              <span className="text-sm font-normal text-slate-500">（選填，如：飯後食、空肚食）</span>
             </label>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={2}
-              placeholder="例如：白色圓形藥丸、飯後溫水吞服、不可咬碎"
+              placeholder="例如：飯後溫水吞服、白色圓形藥丸"
               className="w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-base text-slate-900 focus:border-teal-600 focus:outline-none"
             />
           </div>

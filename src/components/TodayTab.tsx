@@ -15,30 +15,38 @@ import {
   X,
 } from 'lucide-react';
 import {
-  AppSettings,
   BloodPressureRecord,
   MedLog,
   Medication,
-  TIME_SLOTS,
-  TimeSlotId,
 } from '../types/health';
 import {
   classifyBP,
   formatDateHK,
   formatTimeHHMM,
+  getClockPeriodLabel,
   shiftDateKey,
   toLocalDateKey,
 } from '../utils/healthHelpers';
-import { SlotIcon } from './SlotIcon';
 import { MedicationFormModal } from './MedicationFormModal';
+
+export interface DoseTarget {
+  medicationId: string;
+  doseIndex: number;
+  scheduledTime: string;
+}
 
 interface TodayTabProps {
   medications: Medication[];
   medLogs: MedLog[];
   bpRecords: BloodPressureRecord[];
-  settings: AppSettings;
-  onToggleMedLog: (medId: string, slot: TimeSlotId, dateKey: string, customTimeHHMM?: string) => void;
-  onCheckInSlot: (medIds: string[], slot: TimeSlotId, dateKey: string) => void;
+  onToggleMedLog: (
+    medId: string,
+    doseIndex: number,
+    scheduledTime: string,
+    dateKey: string,
+    customTimeHHMM?: string
+  ) => void;
+  onCheckInTimeGroup: (doses: DoseTarget[], dateKey: string) => void;
   onUpdateMedLogTime: (log: MedLog, newTimeHHMM: string) => void;
   onSaveMedication: (med: Medication) => void;
   onOpenBPModal: () => void;
@@ -48,9 +56,8 @@ export function TodayTab({
   medications,
   medLogs,
   bpRecords,
-  settings,
   onToggleMedLog,
-  onCheckInSlot,
+  onCheckInTimeGroup,
   onUpdateMedLogTime,
   onSaveMedication,
   onOpenBPModal,
@@ -62,7 +69,8 @@ export function TodayTab({
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [editingTimeTarget, setEditingTimeTarget] = useState<{
     med: Medication;
-    slot: TimeSlotId;
+    doseIndex: number;
+    scheduledTime: string;
     existingLog?: MedLog;
     timeValue: string;
   } | null>(null);
@@ -70,52 +78,69 @@ export function TodayTab({
   const isToday = selectedDate === todayKey;
   const activeMeds = useMemo(() => medications.filter((m) => m.active), [medications]);
 
-  // Build map of logs for selectedDate: `${medId}__${slot}` -> MedLog
+  // Build map of logs for selectedDate: `${medId}__${doseIndex}` -> MedLog
   const dateLogMap = useMemo(() => {
     const map = new Map<string, MedLog>();
     for (const log of medLogs) {
       if (log.date === selectedDate) {
-        map.set(`${log.medicationId}__${log.slot}`, log);
+        map.set(`${log.medicationId}__${log.doseIndex}`, log);
       }
     }
     return map;
   }, [medLogs, selectedDate]);
 
-  // Group active meds by time slot
-  const slotGroups = useMemo(() => {
-    return TIME_SLOTS.map((slotMeta) => {
-      const meds = activeMeds.filter((m) => m.slots.includes(slotMeta.id));
-      const scheduledTime = settings.slotReminderTimes[slotMeta.id] || slotMeta.defaultTime;
-      const untakenMeds = meds.filter((m) => !dateLogMap.has(`${m.id}__${slotMeta.id}`));
-      return {
-        slotMeta,
-        scheduledTime,
-        meds,
-        untakenMeds,
-        allTaken: meds.length > 0 && untakenMeds.length === 0,
-      };
-    }).filter((g) => g.meds.length > 0);
-  }, [activeMeds, dateLogMap, settings.slotReminderTimes]);
+  // Group all doses chronologically by exact scheduledTime (HH:mm)
+  const timeGroups = useMemo(() => {
+    const groupMap = new Map<
+      string,
+      Array<{ med: Medication; doseIndex: number; scheduledTime: string }>
+    >();
 
-  const totalScheduled = slotGroups.reduce((sum, g) => sum + g.meds.length, 0);
-  const totalTaken = slotGroups.reduce(
-    (sum, g) => sum + (g.meds.length - g.untakenMeds.length),
+    for (const med of activeMeds) {
+      const times = med.doseTimes && med.doseTimes.length > 0 ? med.doseTimes : [med.firstDoseTime || '08:00'];
+      times.forEach((timeStr, doseIndex) => {
+        const key = timeStr || '08:00';
+        const list = groupMap.get(key) ?? [];
+        list.push({ med, doseIndex, scheduledTime: key });
+        groupMap.set(key, list);
+      });
+    }
+
+    return Array.from(groupMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([timeStr, items]) => {
+        const untakenItems = items.filter(
+          (item) => !dateLogMap.has(`${item.med.id}__${item.doseIndex}`)
+        );
+        return {
+          timeStr,
+          periodMeta: getClockPeriodLabel(timeStr),
+          items,
+          untakenItems,
+          allTaken: items.length > 0 && untakenItems.length === 0,
+        };
+      });
+  }, [activeMeds, dateLogMap]);
+
+  const totalScheduled = timeGroups.reduce((sum, g) => sum + g.items.length, 0);
+  const totalTaken = timeGroups.reduce(
+    (sum, g) => sum + (g.items.length - g.untakenItems.length),
     0
   );
   const progressPct = totalScheduled > 0 ? Math.round((totalTaken / totalScheduled) * 100) : 0;
 
-  // Determine due/overdue slots for today
-  const dueSlotsToday = useMemo(() => {
+  // Determine due/overdue time groups for today
+  const dueGroupsToday = useMemo(() => {
     if (!isToday) return [];
     const now = new Date();
     const nowMin = now.getHours() * 60 + now.getMinutes();
-    return slotGroups.filter((g) => {
-      if (g.untakenMeds.length === 0) return false;
-      const [hh, mm] = g.scheduledTime.split(':').map(Number);
+    return timeGroups.filter((g) => {
+      if (g.untakenItems.length === 0) return false;
+      const [hh, mm] = g.timeStr.split(':').map(Number);
       const slotMin = (hh || 0) * 60 + (mm || 0);
       return nowMin >= slotMin - 15;
     });
-  }, [isToday, slotGroups]);
+  }, [isToday, timeGroups]);
 
   // Latest BP record for selectedDate (or overall latest)
   const latestBP = useMemo(() => {
@@ -130,11 +155,14 @@ export function TodayTab({
     ? classifyBP(latestBP.record.systolic, latestBP.record.diastolic)
     : null;
 
-  const openTimeEditor = (med: Medication, slot: TimeSlotId, existingLog?: MedLog) => {
-    const defaultHHMM = existingLog
-      ? formatTimeHHMM(existingLog.takenAt)
-      : med.slotTimes?.[slot] || settings.slotReminderTimes[slot] || '08:30';
-    setEditingTimeTarget({ med, slot, existingLog, timeValue: defaultHHMM });
+  const openTimeEditor = (
+    med: Medication,
+    doseIndex: number,
+    scheduledTime: string,
+    existingLog?: MedLog
+  ) => {
+    const defaultHHMM = existingLog ? formatTimeHHMM(existingLog.takenAt) : scheduledTime;
+    setEditingTimeTarget({ med, doseIndex, scheduledTime, existingLog, timeValue: defaultHHMM });
   };
 
   const handleSaveCustomTime = () => {
@@ -144,7 +172,8 @@ export function TodayTab({
     } else {
       onToggleMedLog(
         editingTimeTarget.med.id,
-        editingTimeTarget.slot,
+        editingTimeTarget.doseIndex,
+        editingTimeTarget.scheduledTime,
         selectedDate,
         editingTimeTarget.timeValue
       );
@@ -199,7 +228,7 @@ export function TodayTab({
       </div>
 
       {/* Due / Overdue Reminder Alert */}
-      {dueSlotsToday.length > 0 && (
+      {dueGroupsToday.length > 0 && (
         <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 shadow-sm">
           <div className="flex items-start gap-3">
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
@@ -208,9 +237,9 @@ export function TodayTab({
             <div className="flex-1">
               <p className="font-bold text-amber-950 text-lg">夠鐘食藥喇！</p>
               <p className="text-sm text-amber-900 mt-0.5">
-                以下時段仲未打卡：
+                以下時間仲未打卡：
                 <span className="font-bold">
-                  {dueSlotsToday.map((g) => `${g.slotMeta.label}（${g.scheduledTime}）`).join('、')}
+                  {dueGroupsToday.map((g) => g.timeStr).join('、')}
                 </span>
               </p>
             </div>
@@ -228,7 +257,8 @@ export function TodayTab({
                 {isToday ? '今日食藥進度' : `${formatDateHK(selectedDate)} 食藥進度`}
               </p>
               <p className="text-3xl font-extrabold mt-1">
-                {totalTaken} <span className="text-xl font-semibold text-teal-200">/ {totalScheduled} 次</span>
+                {totalTaken}{' '}
+                <span className="text-xl font-semibold text-teal-200">/ {totalScheduled} 次</span>
               </p>
             </div>
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 text-xl font-extrabold">
@@ -306,16 +336,16 @@ export function TodayTab({
         className="flex h-15 w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-teal-700 bg-teal-50 px-4 text-lg font-extrabold text-teal-900 shadow-xs hover:bg-teal-100 active:scale-[0.98] transition"
       >
         <Plus className="w-6 h-6 stroke-[2.5]" />
-        新增藥物（加入藥名、影相、食藥時間）
+        新增藥物（影相、首次時間、每日次數）
       </button>
 
       {/* Empty Medications State */}
-      {slotGroups.length === 0 ? (
+      {timeGroups.length === 0 ? (
         <div className="rounded-3xl border-2 border-dashed border-slate-300 bg-white p-8 text-center">
           <Pill className="mx-auto h-12 w-12 text-teal-600" />
           <h3 className="mt-3 text-xl font-bold text-slate-800">尚未加入任何藥物</h3>
           <p className="mt-1.5 text-slate-600 leading-relaxed">
-            點擊下方按鈕即可加入日常要食嘅藥物，仲可以即時影低藥物相片同設定食藥時間。
+            點擊下方按鈕加入藥物，揀選每日食幾多次同首次服用時間，系統就會自動幫你計好每次食藥提醒時間！
           </p>
           <button
             type="button"
@@ -330,32 +360,40 @@ export function TodayTab({
           </button>
         </div>
       ) : (
-        /* Time-Slot Medication Cards */
+        /* Chronological Time-Based Medication Cards */
         <div className="space-y-4">
-          {slotGroups.map(({ slotMeta, scheduledTime, meds, untakenMeds, allTaken }) => (
+          {timeGroups.map(({ timeStr, periodMeta, items, untakenItems, allTaken }) => (
             <section
-              key={slotMeta.id}
+              key={timeStr}
               className={`rounded-3xl border-2 bg-white shadow-sm overflow-hidden ${
                 allTaken ? 'border-emerald-300' : 'border-slate-200'
               }`}
             >
-              {/* Slot Header */}
+              {/* Time Header */}
               <div
                 className={`flex items-center justify-between px-4 py-3.5 border-b ${
                   allTaken ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-3">
                   <span
-                    className={`flex h-10 w-10 items-center justify-center rounded-xl ${slotMeta.badgeBg} ${slotMeta.badgeText}`}
+                    className={`flex h-11 w-11 items-center justify-center rounded-xl ${periodMeta.badgeBg} ${periodMeta.badgeText}`}
                   >
-                    <SlotIcon slot={slotMeta.id} className="w-6 h-6" />
+                    <Clock className="w-6 h-6" />
                   </span>
                   <div>
-                    <h3 className="text-lg font-extrabold text-slate-900">{slotMeta.label}</h3>
-                    <p className="text-xs font-semibold text-slate-500 flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" />
-                      建議時間 {scheduledTime}
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-2xl font-extrabold text-slate-900 tracking-tight">
+                        {timeStr}
+                      </h3>
+                      <span
+                        className={`rounded-lg px-2 py-0.5 text-xs font-bold ${periodMeta.badgeBg} ${periodMeta.badgeText}`}
+                      >
+                        {periodMeta.label}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-slate-500">
+                      共 {items.length} 隻藥物需服用
                     </p>
                   </div>
                 </div>
@@ -367,19 +405,22 @@ export function TodayTab({
                       : 'bg-amber-100 text-amber-900 border border-amber-300'
                   }`}
                 >
-                  {allTaken ? '已食齊' : `未食 ${untakenMeds.length} 隻`}
+                  {allTaken ? '已食齊' : `未食 ${untakenItems.length} 隻`}
                 </span>
               </div>
 
-              {/* One-tap Check-in Big Button for the Slot */}
+              {/* One-tap Check-in Big Button for this Time Group */}
               {!allTaken && (
                 <div className="px-4 pt-4">
                   <button
                     type="button"
                     onClick={() =>
-                      onCheckInSlot(
-                        untakenMeds.map((m) => m.id),
-                        slotMeta.id,
+                      onCheckInTimeGroup(
+                        untakenItems.map((item) => ({
+                          medicationId: item.med.id,
+                          doseIndex: item.doseIndex,
+                          scheduledTime: item.scheduledTime,
+                        })),
                         selectedDate
                       )
                     }
@@ -387,22 +428,22 @@ export function TodayTab({
                   >
                     <Check className="w-7 h-7 stroke-[3]" />
                     {isToday
-                      ? `一鍵打卡：我已食「${slotMeta.label}」藥`
-                      : `補登打卡：「${slotMeta.label}」全組已食`}
+                      ? `一鍵打卡：我已食 ${timeStr} 嘅藥`
+                      : `補登打卡：${timeStr} 全組已食`}
                   </button>
                 </div>
               )}
 
               {/* Individual Medication Rows */}
               <div className="divide-y divide-slate-100 p-4 space-y-3">
-                {meds.map((med) => {
-                  const log = dateLogMap.get(`${med.id}__${slotMeta.id}`);
+                {items.map(({ med, doseIndex, scheduledTime }) => {
+                  const log = dateLogMap.get(`${med.id}__${doseIndex}`);
                   const isTaken = Boolean(log);
 
                   return (
                     <div
-                      key={med.id}
-                      className={`flex items-center gap-3.5 pt-3 first:pt-0 rounded-2xl transition`}
+                      key={`${med.id}__${doseIndex}`}
+                      className="flex items-center gap-3.5 pt-3 first:pt-0 rounded-2xl transition"
                     >
                       {/* Pill Photo Thumbnail */}
                       {med.photoDataUrl ? (
@@ -432,15 +473,20 @@ export function TodayTab({
 
                       {/* Med Info */}
                       <div className="min-w-0 flex-1">
-                        <p
-                          className={`font-bold text-base leading-snug ${
-                            isTaken ? 'text-slate-500' : 'text-slate-900'
-                          }`}
-                        >
-                          {med.name}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p
+                            className={`font-bold text-base leading-snug ${
+                              isTaken ? 'text-slate-500' : 'text-slate-900'
+                            }`}
+                          >
+                            {med.name}
+                          </p>
+                          <span className="rounded-md bg-teal-50 border border-teal-200 px-1.5 py-0.5 text-xs font-bold text-teal-800">
+                            第 {doseIndex + 1} / {med.doseTimes.length} 次
+                          </span>
+                        </div>
                         <p className="text-sm font-semibold text-teal-800 mt-0.5">
-                          劑量：{med.dosage} · 食藥時間：{med.slotTimes?.[slotMeta.id] || scheduledTime}
+                          劑量：{med.dosage}
                         </p>
                         {med.notes && (
                           <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{med.notes}</p>
@@ -458,7 +504,7 @@ export function TodayTab({
                           )}
                           <button
                             type="button"
-                            onClick={() => openTimeEditor(med, slotMeta.id, log)}
+                            onClick={() => openTimeEditor(med, doseIndex, scheduledTime, log)}
                             className="text-xs font-bold text-teal-700 underline underline-offset-2 py-0.5"
                           >
                             {isTaken ? '改打卡時間' : '補登時間'}
@@ -480,7 +526,9 @@ export function TodayTab({
                       {/* Individual Check Toggle Button */}
                       <button
                         type="button"
-                        onClick={() => onToggleMedLog(med.id, slotMeta.id, selectedDate)}
+                        onClick={() =>
+                          onToggleMedLog(med.id, doseIndex, scheduledTime, selectedDate)
+                        }
                         className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 font-bold transition active:scale-95 ${
                           isTaken
                             ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
@@ -546,7 +594,8 @@ export function TodayTab({
               {editingTimeTarget.existingLog ? '修改服藥時間' : '手動補登服藥時間'}
             </h3>
             <p className="text-base text-slate-700">
-              藥物：<span className="font-bold">{editingTimeTarget.med.name}</span>
+              藥物：<span className="font-bold">{editingTimeTarget.med.name}</span>（第{' '}
+              {editingTimeTarget.doseIndex + 1} 次）
               <br />
               日期：<span className="font-bold">{formatDateHK(selectedDate)}</span>
             </p>
@@ -582,11 +631,11 @@ export function TodayTab({
           </div>
         </div>
       )}
+
       {/* Add/Edit Medication Modal directly from Today tab */}
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
-          defaultSlotTimes={settings.slotReminderTimes}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

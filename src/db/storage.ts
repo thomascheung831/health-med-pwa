@@ -4,10 +4,14 @@ import {
   BloodPressureRecord,
   MedLog,
   Medication,
-  TIME_SLOTS,
-  TimeSlotId,
 } from '../types/health';
-import { generateId, shiftDateKey, toLocalDateKey } from '../utils/healthHelpers';
+import {
+  calculateDoseTimes,
+  generateId,
+  getDefaultIntervalHours,
+  shiftDateKey,
+  toLocalDateKey,
+} from '../utils/healthHelpers';
 
 const DB_NAME = 'health_med_pwa_db';
 const DB_VERSION = 1;
@@ -22,14 +26,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   remindersEnabled: false,
   soundEnabled: true,
   userName: '',
-  slotReminderTimes: TIME_SLOTS.reduce(
-    (acc, slot) => {
-      acc[slot.id] = slot.defaultTime;
-      return acc;
-    },
-    {} as Record<TimeSlotId, string>
-  ),
   seeded: false,
+};
+
+const LEGACY_SLOT_TIME: Record<string, string> = {
+  morning_before: '07:30',
+  morning_after: '08:30',
+  noon_after: '13:00',
+  evening_after: '19:30',
+  bedtime: '22:00',
 };
 
 function openDB(): Promise<IDBDatabase> {
@@ -101,6 +106,58 @@ async function clearStore(storeName: string): Promise<void> {
   });
 }
 
+/**
+ * 將舊版以餐前/餐後時段儲存的藥物資料平滑轉換為「首次服用時間 + 每日次數」格式
+ */
+function normalizeMedication(raw: Medication & { slots?: string[]; slotTimes?: Record<string, string> }): Medication {
+  if (Array.isArray(raw.doseTimes) && raw.doseTimes.length > 0 && raw.firstDoseTime) {
+    return {
+      ...raw,
+      timesPerDay: raw.timesPerDay || raw.doseTimes.length,
+      intervalHours: raw.intervalHours || getDefaultIntervalHours(raw.doseTimes.length),
+    };
+  }
+  const legacySlots = Array.isArray(raw.slots) && raw.slots.length > 0 ? raw.slots : ['morning_after'];
+  const times = legacySlots
+    .map((s) => raw.slotTimes?.[s] || LEGACY_SLOT_TIME[s] || '08:00')
+    .sort();
+  const timesPerDay = times.length;
+  return {
+    id: raw.id,
+    name: raw.name,
+    dosage: raw.dosage,
+    timesPerDay,
+    firstDoseTime: times[0] || '08:00',
+    intervalHours: getDefaultIntervalHours(timesPerDay),
+    doseTimes: times,
+    photoDataUrl: raw.photoDataUrl,
+    notes: raw.notes,
+    active: raw.active ?? true,
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+}
+
+function normalizeMedLog(
+  raw: MedLog & { slot?: string },
+  medMap: Map<string, Medication>
+): MedLog {
+  if (typeof raw.doseIndex === 'number' && raw.scheduledTime) {
+    return raw;
+  }
+  const med = medMap.get(raw.medicationId);
+  const fallbackTime = (raw.slot && LEGACY_SLOT_TIME[raw.slot]) || med?.doseTimes?.[0] || '08:00';
+  const matchedIdx = med ? med.doseTimes.indexOf(fallbackTime) : 0;
+  return {
+    id: raw.id,
+    medicationId: raw.medicationId,
+    doseIndex: matchedIdx >= 0 ? matchedIdx : 0,
+    scheduledTime: fallbackTime,
+    date: raw.date,
+    takenAt: raw.takenAt,
+    note: raw.note,
+  };
+}
+
 export async function getSettings(): Promise<AppSettings> {
   try {
     const db = await openDB();
@@ -112,10 +169,6 @@ export async function getSettings(): Promise<AppSettings> {
           resolve({
             ...DEFAULT_SETTINGS,
             ...req.result.value,
-            slotReminderTimes: {
-              ...DEFAULT_SETTINGS.slotReminderTimes,
-              ...(req.result.value.slotReminderTimes ?? {}),
-            },
           });
         } else {
           resolve({ ...DEFAULT_SETTINGS });
@@ -133,7 +186,8 @@ export async function saveSettings(settings: AppSettings): Promise<void> {
 }
 
 export async function getAllMedications(): Promise<Medication[]> {
-  return getAllFromStore<Medication>(STORE_MEDS);
+  const raw = await getAllFromStore<Medication>(STORE_MEDS);
+  return raw.map((m) => normalizeMedication(m));
 }
 
 export async function saveMedication(med: Medication): Promise<void> {
@@ -174,12 +228,15 @@ export async function loadAllData(): Promise<{
   bpRecords: BloodPressureRecord[];
   settings: AppSettings;
 }> {
-  const [settings, medications, medLogs, bpRecords] = await Promise.all([
+  const [settings, medications, rawLogs, bpRecords] = await Promise.all([
     getSettings(),
     getAllMedications(),
     getAllMedLogs(),
     getAllBPRecords(),
   ]);
+
+  const medMap = new Map(medications.map((m) => [m.id, m]));
+  const medLogs = rawLogs.map((l) => normalizeMedLog(l, medMap));
 
   return { medications, medLogs, bpRecords, settings };
 }
@@ -210,14 +267,16 @@ export async function restoreSampleData(): Promise<{
 }
 
 export async function exportBackupJSON(): Promise<BackupPayload> {
-  const [medications, medLogs, bpRecords, settings] = await Promise.all([
+  const [medications, rawLogs, bpRecords, settings] = await Promise.all([
     getAllMedications(),
     getAllMedLogs(),
     getAllBPRecords(),
     getSettings(),
   ]);
+  const medMap = new Map(medications.map((m) => [m.id, m]));
+  const medLogs = rawLogs.map((l) => normalizeMedLog(l, medMap));
   return {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     medications,
     medLogs,
@@ -238,8 +297,11 @@ export async function importBackupJSON(payload: BackupPayload): Promise<void> {
   await clearStore(STORE_MEDS);
   await clearStore(STORE_LOGS);
   await clearStore(STORE_BP);
-  for (const m of payload.medications) await saveMedication(m);
-  for (const l of payload.medLogs) await saveMedLog(l);
+
+  const normalizedMeds = payload.medications.map((m) => normalizeMedication(m));
+  const medMap = new Map(normalizedMeds.map((m) => [m.id, m]));
+  for (const m of normalizedMeds) await saveMedication(m);
+  for (const l of payload.medLogs) await saveMedLog(normalizeMedLog(l, medMap));
   for (const b of payload.bpRecords) await saveBPRecord(b);
   if (payload.settings) {
     await saveSettings({ ...DEFAULT_SETTINGS, ...payload.settings, seeded: true });
@@ -258,8 +320,11 @@ function buildSampleData(): {
     id: generateId('med'),
     name: '降血壓藥（脈優 Amlodipine）',
     dosage: '1 粒（5mg）',
-    slots: ['morning_after'],
-    notes: '白色八角形藥丸，早餐後溫水吞服',
+    timesPerDay: 1,
+    firstDoseTime: '08:00',
+    intervalHours: 24,
+    doseTimes: calculateDoseTimes('08:00', 1, 24),
+    notes: '白色八角形藥丸，每日 1 次',
     active: true,
     createdAt: new Date(now.getTime() - 14 * 86400000).toISOString(),
   };
@@ -268,18 +333,24 @@ function buildSampleData(): {
     id: generateId('med'),
     name: '糖尿藥（甲福明 Metformin）',
     dosage: '1 粒（500mg）',
-    slots: ['morning_after', 'evening_after'],
-    notes: '必須隨餐或飯後服用，減少胃部不適',
+    timesPerDay: 2,
+    firstDoseTime: '08:00',
+    intervalHours: 12,
+    doseTimes: calculateDoseTimes('08:00', 2, 12),
+    notes: '每日 2 次（每 12 小時），飯後溫水吞服',
     active: true,
     createdAt: new Date(now.getTime() - 14 * 86400000).toISOString(),
   };
 
   const med3: Medication = {
     id: generateId('med'),
-    name: '降膽固醇藥（他汀類）',
-    dosage: '1 粒（20mg）',
-    slots: ['bedtime'],
-    notes: '睡前服用效果最佳，避免食西柚',
+    name: '胃藥 / 止咳藥（示範一日三次）',
+    dosage: '1 粒',
+    timesPerDay: 3,
+    firstDoseTime: '08:00',
+    intervalHours: 6,
+    doseTimes: calculateDoseTimes('08:00', 3, 6),
+    notes: '每日 3 次（每 6 小時：08:00、14:00、20:00）',
     active: true,
     createdAt: new Date(now.getTime() - 14 * 86400000).toISOString(),
   };
@@ -287,58 +358,60 @@ function buildSampleData(): {
   const medications = [med1, med2, med3];
 
   const medLogs: MedLog[] = [];
-  // Seed past 6 days of logs
   for (let offset = 6; offset >= 1; offset--) {
     const dKey = shiftDateKey(today, -offset);
     medLogs.push({
       id: generateId('log'),
       medicationId: med1.id,
-      slot: 'morning_after',
+      doseIndex: 0,
+      scheduledTime: '08:00',
       date: dKey,
-      takenAt: `${dKey}T08:35:00`,
+      takenAt: `${dKey}T08:05:00`,
     });
     medLogs.push({
       id: generateId('log'),
       medicationId: med2.id,
-      slot: 'morning_after',
+      doseIndex: 0,
+      scheduledTime: '08:00',
       date: dKey,
-      takenAt: `${dKey}T08:35:00`,
+      takenAt: `${dKey}T08:05:00`,
+    });
+    medLogs.push({
+      id: generateId('log'),
+      medicationId: med2.id,
+      doseIndex: 1,
+      scheduledTime: '20:00',
+      date: dKey,
+      takenAt: `${dKey}T20:10:00`,
+    });
+    medLogs.push({
+      id: generateId('log'),
+      medicationId: med3.id,
+      doseIndex: 0,
+      scheduledTime: '08:00',
+      date: dKey,
+      takenAt: `${dKey}T08:05:00`,
     });
     if (offset !== 3) {
       medLogs.push({
         id: generateId('log'),
-        medicationId: med2.id,
-        slot: 'evening_after',
+        medicationId: med3.id,
+        doseIndex: 1,
+        scheduledTime: '14:00',
         date: dKey,
-        takenAt: `${dKey}T19:40:00`,
+        takenAt: `${dKey}T14:12:00`,
       });
     }
     medLogs.push({
       id: generateId('log'),
       medicationId: med3.id,
-      slot: 'bedtime',
+      doseIndex: 2,
+      scheduledTime: '20:00',
       date: dKey,
-      takenAt: `${dKey}T22:10:00`,
+      takenAt: `${dKey}T20:10:00`,
     });
   }
 
-  // Seed today's morning check-in as already taken so user sees both 已食 & 未食
-  medLogs.push({
-    id: generateId('log'),
-    medicationId: med1.id,
-    slot: 'morning_after',
-    date: today,
-    takenAt: `${today}T08:32:00`,
-  });
-  medLogs.push({
-    id: generateId('log'),
-    medicationId: med2.id,
-    slot: 'morning_after',
-    date: today,
-    takenAt: `${today}T08:32:00`,
-  });
-
-  // Seed realistic 10-day BP records
   const sampleBPValues: Array<[number, number, number, string, string]> = [
     [136, 84, 72, '08:20', '起身後量度'],
     [128, 79, 68, '20:15', '晚飯後休息'],

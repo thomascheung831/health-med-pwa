@@ -4,7 +4,6 @@ import {
   BloodPressureRecord,
   MedLog,
   Medication,
-  TIME_SLOT_MAP,
 } from '../types/health';
 import {
   classifyBP,
@@ -165,8 +164,7 @@ export function DoctorReportModal({
                     <div className="min-w-0 flex-1">
                       <p className="font-bold text-slate-900">{m.name}</p>
                       <p className="text-sm text-slate-700">
-                        劑量：{m.dosage} · 時段：
-                        {m.slots.map((s) => TIME_SLOT_MAP[s]?.label ?? s).join('、')}
+                        劑量：{m.dosage} · 每日 {m.timesPerDay} 次（{m.doseTimes.join('、')}）
                       </p>
                       {m.notes && <p className="text-xs text-slate-500">{m.notes}</p>}
                     </div>

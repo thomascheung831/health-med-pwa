@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Bell,
+  Clock,
   Download,
   Pencil,
   Pill,
@@ -16,13 +17,9 @@ import {
   AppSettings,
   BackupPayload,
   Medication,
-  TIME_SLOTS,
-  TIME_SLOT_MAP,
-  TimeSlotId,
 } from '../types/health';
 import { playReminderChime, toLocalDateKey } from '../utils/healthHelpers';
 import { MedicationFormModal } from './MedicationFormModal';
-import { SlotIcon } from './SlotIcon';
 
 interface SettingsTabProps {
   medications: Medication[];
@@ -61,6 +58,19 @@ export function SettingsTab({
     window.setTimeout(() => setStatusMessage(''), 4000);
   };
 
+  // Auto-derived reminder schedule summary from all active medications
+  const reminderSummary = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const med of medications.filter((m) => m.active)) {
+      for (const t of med.doseTimes) {
+        const list = map.get(t) ?? [];
+        list.push(med.name);
+        map.set(t, list);
+      }
+    }
+    return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+  }, [medications]);
+
   const handleToggleReminders = async () => {
     const nextEnabled = !settings.remindersEnabled;
     if (nextEnabled && 'Notification' in window) {
@@ -90,20 +100,10 @@ export function SettingsTab({
           icon: './icons/icon-192.png',
         });
       } catch {
-        // Fallback for iOS/Safari where direct Notification constructor may throw
+        // Fallback for iOS/Safari
       }
     }
     showToast('已發送測試提醒！如未聽到提示音，請檢查手機有冇靜音。');
-  };
-
-  const handleSlotTimeChange = (slotId: TimeSlotId, value: string) => {
-    onUpdateSettings({
-      ...settings,
-      slotReminderTimes: {
-        ...settings.slotReminderTimes,
-        [slotId]: value,
-      },
-    });
   };
 
   const handleDownloadBackup = async () => {
@@ -175,7 +175,7 @@ export function SettingsTab({
 
         {medications.length === 0 ? (
           <div className="rounded-3xl border-2 border-dashed border-slate-300 bg-white p-6 text-center text-slate-500">
-            暫時未有藥物，點擊右上角「新增藥物」即可加入並影藥物相。
+            暫時未有藥物，點擊右上角「新增藥物」即可加入並影藥物相、設定每日次數與首次食藥時間。
           </div>
         ) : (
           <div className="space-y-3">
@@ -198,16 +198,17 @@ export function SettingsTab({
 
                 <div className="min-w-0 flex-1">
                   <p className="text-lg font-extrabold text-slate-900 leading-snug">{med.name}</p>
-                  <p className="text-sm font-bold text-teal-800 mt-0.5">劑量：{med.dosage}</p>
+                  <p className="text-sm font-bold text-teal-800 mt-0.5">
+                    劑量：{med.dosage} · 每日 {med.timesPerDay} 次
+                  </p>
                   <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {med.slots.map((s) => (
+                    {med.doseTimes.map((t, idx) => (
                       <span
-                        key={s}
-                        className={`inline-flex items-center rounded-lg px-2 py-0.5 text-xs font-bold ${
-                          TIME_SLOT_MAP[s]?.badgeBg ?? 'bg-slate-100'
-                        } ${TIME_SLOT_MAP[s]?.badgeText ?? 'text-slate-700'}`}
+                        key={`${t}-${idx}`}
+                        className="inline-flex items-center gap-1 rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 text-xs font-bold text-teal-900"
                       >
-                        {TIME_SLOT_MAP[s]?.label ?? s}
+                        <Clock className="w-3 h-3" />
+                        {t}
                       </span>
                     ))}
                   </div>
@@ -247,12 +248,12 @@ export function SettingsTab({
         )}
       </section>
 
-      {/* 2. Reminder Schedule Settings */}
+      {/* 2. Reminder Settings (Auto-calculated from each medication) */}
       <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Bell className="w-6 h-6 text-teal-700" />
-            <h2 className="text-xl font-extrabold text-slate-900">食藥提醒時間</h2>
+            <h2 className="text-xl font-extrabold text-slate-900">食藥提醒設定</h2>
           </div>
           <button
             type="button"
@@ -266,7 +267,7 @@ export function SettingsTab({
         <div className="flex items-center justify-between rounded-2xl bg-slate-50 p-3.5">
           <div>
             <p className="font-bold text-slate-900">開啟定時提醒</p>
-            <p className="text-xs text-slate-500">到點時發出通知及畫面提示</p>
+            <p className="text-xs text-slate-500">按每隻藥計算出嘅時間自動提醒</p>
           </div>
           <button
             type="button"
@@ -312,29 +313,33 @@ export function SettingsTab({
           </button>
         </div>
 
-        <div className="space-y-2.5 pt-1">
-          <p className="text-sm font-bold text-slate-600">自訂各時段提醒時間：</p>
-          {TIME_SLOTS.map((slot) => (
-            <div
-              key={slot.id}
-              className="flex items-center justify-between rounded-2xl border border-slate-200 px-3.5 py-2.5"
-            >
-              <div className="flex items-center gap-2.5">
-                <span
-                  className={`flex h-9 w-9 items-center justify-center rounded-xl ${slot.badgeBg} ${slot.badgeText}`}
+        {/* Auto-calculated reminder schedule overview */}
+        <div className="space-y-2 pt-1">
+          <p className="text-sm font-bold text-slate-600">
+            每日自動提醒時間表（按各藥物「首次時間 + 次數」自動生成）：
+          </p>
+          {reminderSummary.length === 0 ? (
+            <p className="rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-500">
+              加入藥物後，系統會自動喺呢度列出每日所有提醒時間。
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {reminderSummary.map(([timeStr, medNames]) => (
+                <div
+                  key={timeStr}
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 px-3.5 py-2.5"
                 >
-                  <SlotIcon slot={slot.id} className="w-5 h-5" />
-                </span>
-                <span className="font-bold text-slate-800">{slot.label}</span>
-              </div>
-              <input
-                type="time"
-                value={settings.slotReminderTimes[slot.id] || slot.defaultTime}
-                onChange={(e) => handleSlotTimeChange(slot.id, e.target.value)}
-                className="h-11 rounded-xl border-2 border-slate-300 px-3 font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
-              />
+                  <span className="inline-flex items-center gap-1.5 text-lg font-extrabold text-teal-800 shrink-0">
+                    <Clock className="w-5 h-5" />
+                    {timeStr}
+                  </span>
+                  <span className="text-sm font-semibold text-slate-700 text-right truncate">
+                    {medNames.join('、')}
+                  </span>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       </section>
 
@@ -375,7 +380,8 @@ export function SettingsTab({
 
         <div>
           <label className="block text-sm font-bold text-slate-700 mb-1.5">
-            長輩 / 使用者稱呼 <span className="font-normal text-slate-500">（顯示於覆診報告頂部）</span>
+            長輩 / 使用者稱呼{' '}
+            <span className="font-normal text-slate-500">（顯示於覆診報告頂部）</span>
           </label>
           <input
             type="text"
@@ -426,7 +432,7 @@ export function SettingsTab({
           <button
             type="button"
             onClick={async () => {
-              if (window.confirm('確定要重新載入示範藥物及血壓數據？（會覆蓋現有紀錄）')) {
+              if (window.confirm('確定要載入示範藥物及血壓數據？（會覆蓋現有紀錄）')) {
                 await onRestoreSample();
                 showToast('已載入示範資料。');
               }
@@ -434,7 +440,7 @@ export function SettingsTab({
             className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-slate-100 px-3.5 text-sm font-bold text-slate-700"
           >
             <RefreshCw className="w-4 h-4" />
-            重新載入示範資料
+            載入示範資料
           </button>
           <button
             type="button"
@@ -486,7 +492,6 @@ export function SettingsTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
-          defaultSlotTimes={settings.slotReminderTimes}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

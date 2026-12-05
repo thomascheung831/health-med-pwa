@@ -14,8 +14,6 @@ import {
   BloodPressureRecord,
   MedLog,
   Medication,
-  TIME_SLOTS,
-  TimeSlotId,
 } from './types/health';
 import {
   DEFAULT_SETTINGS,
@@ -37,7 +35,7 @@ import {
   playReminderChime,
   toLocalDateKey,
 } from './utils/healthHelpers';
-import { TodayTab } from './components/TodayTab';
+import { DoseTarget, TodayTab } from './components/TodayTab';
 import { TrendsTab } from './components/TrendsTab';
 import { SettingsTab } from './components/SettingsTab';
 import { BPEntryModal } from './components/BPEntryModal';
@@ -120,39 +118,40 @@ export default function App() {
         now.getMinutes()
       ).padStart(2, '0')}`;
 
-      for (const slot of TIME_SLOTS) {
-        const slotMeds = medications.filter((m) => m.active && m.slots.includes(slot.id));
-        if (slotMeds.length === 0) continue;
-
-        const dueUntaken = slotMeds.filter((m) => {
-          const targetTime =
-            m.slotTimes?.[slot.id] || settings.slotReminderTimes[slot.id] || slot.defaultTime;
-          if (currentHHMM !== targetTime) return false;
+      const dueUntaken: Array<{ med: Medication; doseIndex: number }> = [];
+      for (const med of medications) {
+        if (!med.active) continue;
+        med.doseTimes.forEach((timeStr, doseIndex) => {
+          if (timeStr !== currentHHMM) return;
           const alreadyTaken = medLogs.some(
-            (l) => l.date === today && l.slot === slot.id && l.medicationId === m.id
+            (l) => l.date === today && l.medicationId === med.id && l.doseIndex === doseIndex
           );
-          return !alreadyTaken;
-        });
-        if (dueUntaken.length === 0) continue;
-
-        const key = `${today}__${slot.id}__${currentHHMM}`;
-        if (firedRemindersRef.current.has(key)) continue;
-
-        firedRemindersRef.current.add(key);
-        const msg = `夠鐘食「${slot.label}」藥喇！（${dueUntaken.map((m) => m.name).join('、')}）`;
-        setActiveReminderBanner(msg);
-        if (settings.soundEnabled) {
-          playReminderChime();
-        }
-        if ('Notification' in window && Notification.permission === 'granted') {
-          try {
-            new Notification(`安心健康簿 · ${slot.label}食藥提醒`, {
-              body: msg,
-              icon: './icons/icon-192.png',
-            });
-          } catch {
-            // ignore
+          if (!alreadyTaken) {
+            dueUntaken.push({ med, doseIndex });
           }
+        });
+      }
+
+      if (dueUntaken.length === 0) return;
+
+      const key = `${today}__${currentHHMM}`;
+      if (firedRemindersRef.current.has(key)) return;
+
+      firedRemindersRef.current.add(key);
+      const medNames = Array.from(new Set(dueUntaken.map((d) => d.med.name))).join('、');
+      const msg = `夠鐘食藥喇（${currentHHMM}）！記得食：${medNames}`;
+      setActiveReminderBanner(msg);
+      if (settings.soundEnabled) {
+        playReminderChime();
+      }
+      if ('Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(`安心健康簿 · ${currentHHMM} 食藥提醒`, {
+            body: msg,
+            icon: './icons/icon-192.png',
+          });
+        } catch {
+          // ignore
         }
       }
     };
@@ -165,12 +164,13 @@ export default function App() {
   // Handlers
   const handleToggleMedLog = async (
     medId: string,
-    slot: TimeSlotId,
+    doseIndex: number,
+    scheduledTime: string,
     dateKey: string,
     customTimeHHMM?: string
   ) => {
     const existing = medLogs.find(
-      (l) => l.medicationId === medId && l.slot === slot && l.date === dateKey
+      (l) => l.medicationId === medId && l.doseIndex === doseIndex && l.date === dateKey
     );
     if (existing && !customTimeHHMM) {
       await deleteMedLog(existing.id);
@@ -180,11 +180,12 @@ export default function App() {
         ? `${dateKey}T${customTimeHHMM}:00`
         : dateKey === toLocalDateKey()
           ? new Date().toISOString()
-          : `${dateKey}T${settings.slotReminderTimes[slot] || '08:30'}:00`;
+          : `${dateKey}T${scheduledTime || '08:00'}:00`;
       const newLog: MedLog = {
         id: existing?.id ?? generateId('log'),
         medicationId: medId,
-        slot,
+        doseIndex,
+        scheduledTime,
         date: dateKey,
         takenAt,
       };
@@ -193,22 +194,18 @@ export default function App() {
     }
   };
 
-  const handleCheckInSlot = async (
-    medIds: string[],
-    slot: TimeSlotId,
-    dateKey: string
-  ) => {
-    const takenAt =
-      dateKey === toLocalDateKey()
-        ? new Date().toISOString()
-        : `${dateKey}T${settings.slotReminderTimes[slot] || '08:30'}:00`;
-
+  const handleCheckInTimeGroup = async (doses: DoseTarget[], dateKey: string) => {
     const created: MedLog[] = [];
-    for (const medId of medIds) {
+    for (const d of doses) {
+      const takenAt =
+        dateKey === toLocalDateKey()
+          ? new Date().toISOString()
+          : `${dateKey}T${d.scheduledTime || '08:00'}:00`;
       const log: MedLog = {
         id: generateId('log'),
-        medicationId: medId,
-        slot,
+        medicationId: d.medicationId,
+        doseIndex: d.doseIndex,
+        scheduledTime: d.scheduledTime,
         date: dateKey,
         takenAt,
       };
@@ -354,9 +351,8 @@ export default function App() {
             medications={medications}
             medLogs={medLogs}
             bpRecords={bpRecords}
-            settings={settings}
             onToggleMedLog={handleToggleMedLog}
-            onCheckInSlot={handleCheckInSlot}
+            onCheckInTimeGroup={handleCheckInTimeGroup}
             onUpdateMedLogTime={handleUpdateMedLogTime}
             onSaveMedication={handleSaveMedication}
             onOpenBPModal={() => {

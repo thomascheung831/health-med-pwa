@@ -84,7 +84,7 @@ export function TrendsTab({
   const medChartDays = period === 'day' ? 7 : period === 'week' ? 14 : 30;
   const activeMeds = useMemo(() => medications.filter((m) => m.active), [medications]);
   const expectedPerDay = useMemo(
-    () => activeMeds.reduce((sum, m) => sum + m.slots.length, 0),
+    () => activeMeds.reduce((sum, m) => sum + (m.doseTimes?.length || 1), 0),
     [activeMeds]
   );
 
@@ -93,7 +93,7 @@ export function TrendsTab({
     for (let i = medChartDays - 1; i >= 0; i--) {
       const dKey = shiftDateKey(todayKey, -i);
       const dayLogs = medLogs.filter((l) => l.date === dKey);
-      const uniqueCount = new Set(dayLogs.map((l) => `${l.medicationId}__${l.slot}`)).size;
+      const uniqueCount = new Set(dayLogs.map((l) => `${l.medicationId}__${l.doseIndex}`)).size;
       const pct = expectedPerDay > 0 ? Math.min(100, Math.round((uniqueCount / expectedPerDay) * 100)) : 0;
       items.push({
         dateKey: dKey,
