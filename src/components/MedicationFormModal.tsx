@@ -5,6 +5,7 @@ import {
   calculateDoseTimes,
   compressImageFile,
   generateId,
+  getCurrentTimeHHMM,
   getDefaultIntervalHours,
 } from '../utils/healthHelpers';
 
@@ -44,17 +45,16 @@ export function MedicationFormModal({
   const [isCustomDosage, setIsCustomDosage] = useState(
     Boolean(initialMed?.dosage && !DOSAGE_OPTIONS.includes(initialMed.dosage))
   );
+  const defaultNowTime = initialMed?.firstDoseTime ?? getCurrentTimeHHMM();
   const [timesPerDay, setTimesPerDay] = useState<number>(initialMed?.timesPerDay ?? 1);
-  const [firstDoseTime, setFirstDoseTime] = useState<string>(
-    initialMed?.firstDoseTime ?? '08:00'
-  );
+  const [firstDoseTime, setFirstDoseTime] = useState<string>(defaultNowTime);
   const [intervalHours, setIntervalHours] = useState<number>(
     initialMed?.intervalHours ?? getDefaultIntervalHours(initialMed?.timesPerDay ?? 1)
   );
   const [doseTimes, setDoseTimes] = useState<string[]>(() =>
     initialMed?.doseTimes?.length
       ? initialMed.doseTimes
-      : calculateDoseTimes('08:00', 1, 24)
+      : calculateDoseTimes(defaultNowTime, 1, 24)
   );
   const [notes, setNotes] = useState(initialMed?.notes ?? '');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(

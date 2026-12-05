@@ -32,6 +32,7 @@ import {
 } from './db/storage';
 import {
   generateId,
+  getEffectiveDoseSchedule,
   playReminderChime,
   toLocalDateKey,
 } from './utils/healthHelpers';
@@ -118,18 +119,17 @@ export default function App() {
         now.getMinutes()
       ).padStart(2, '0')}`;
 
+      const todayLogs = medLogs.filter((l) => l.date === today);
       const dueUntaken: Array<{ med: Medication; doseIndex: number }> = [];
       for (const med of medications) {
         if (!med.active) continue;
-        med.doseTimes.forEach((timeStr, doseIndex) => {
-          if (timeStr !== currentHHMM) return;
-          const alreadyTaken = medLogs.some(
-            (l) => l.date === today && l.medicationId === med.id && l.doseIndex === doseIndex
-          );
-          if (!alreadyTaken) {
-            dueUntaken.push({ med, doseIndex });
+        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs);
+        for (const slot of effectiveSchedule) {
+          if (slot.log || slot.isNextDay) continue;
+          if (slot.effectiveTime === currentHHMM) {
+            dueUntaken.push({ med, doseIndex: slot.doseIndex });
           }
-        });
+        }
       }
 
       if (dueUntaken.length === 0) return;

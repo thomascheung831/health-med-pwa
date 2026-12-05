@@ -1,5 +1,115 @@
 import { BloodPressureRecord, MedLog, Medication } from '../types/health';
 
+export function getCurrentTimeHHMM(date: Date = new Date()): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export function hhmmToMinutes(hhmm: string): number {
+  const [hh, mm] = (hhmm || '08:00').split(':').map(Number);
+  return (hh || 0) * 60 + (mm || 0);
+}
+
+export function minutesToHHMM(totalMinutes: number): { hhmm: string; isNextDay: boolean } {
+  const isNextDay = totalMinutes >= 24 * 60;
+  const wrapped = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const mm = String(wrapped % 60).padStart(2, '0');
+  return { hhmm: `${hh}:${mm}`, isNextDay };
+}
+
+export interface EffectiveDoseSlot {
+  doseIndex: number;
+  originalTime: string;
+  effectiveTime: string;
+  effectiveMinutes: number;
+  isNextDay: boolean;
+  isRescheduled: boolean;
+  log?: MedLog;
+}
+
+/**
+ * 計算某隻藥喺指定日期嘅實際有效食藥時間表：
+ * 若某次因故延遲咗食藥，系統會自動按該藥嘅相隔小時數 (intervalHours) 順延後續未食嘅提醒時間。
+ * 例如：原定 12:00 / 16:00 / 20:00（每 4 小時），若第 2 次延至 17:30 先食，第 3 次會自動順延至 21:30。
+ */
+export function getEffectiveDoseSchedule(
+  med: Medication,
+  medLogsForDate: MedLog[]
+): EffectiveDoseSlot[] {
+  const baseTimes =
+    med.doseTimes && med.doseTimes.length > 0
+      ? med.doseTimes
+      : [med.firstDoseTime || '08:00'];
+  const intervalMin = Math.max(
+    30,
+    Math.round((med.intervalHours || getDefaultIntervalHours(baseTimes.length)) * 60)
+  );
+
+  const logByIndex = new Map<number, MedLog>();
+  for (const l of medLogsForDate) {
+    if (l.medicationId === med.id) {
+      logByIndex.set(l.doseIndex, l);
+    }
+  }
+
+  const results: EffectiveDoseSlot[] = [];
+  let minNextTimeMin: number | null = null;
+
+  for (let i = 0; i < baseTimes.length; i++) {
+    const originalTime = baseTimes[i] || '08:00';
+    const baseMin = hhmmToMinutes(originalTime);
+    const log = logByIndex.get(i);
+
+    if (log) {
+      const takenHHMM = formatTimeHHMM(log.takenAt);
+      const takenMin = hhmmToMinutes(takenHHMM);
+      const effectiveMin: number =
+        minNextTimeMin !== null && minNextTimeMin > baseMin ? minNextTimeMin : baseMin;
+      const isRescheduled = effectiveMin > baseMin;
+      const fmt = minutesToHHMM(effectiveMin);
+
+      results.push({
+        doseIndex: i,
+        originalTime,
+        effectiveTime: fmt.hhmm,
+        effectiveMinutes: effectiveMin,
+        isNextDay: fmt.isNextDay,
+        isRescheduled,
+        log,
+      });
+
+      // 若實際食藥時間遲過原定時間，後續次數必須最少相隔 intervalMin
+      if (takenMin > baseMin) {
+        minNextTimeMin = takenMin + intervalMin;
+      } else if (minNextTimeMin !== null && takenMin > effectiveMin) {
+        minNextTimeMin = takenMin + intervalMin;
+      } else {
+        minNextTimeMin = null;
+      }
+    } else {
+      const effectiveMin: number =
+        minNextTimeMin !== null && minNextTimeMin > baseMin ? minNextTimeMin : baseMin;
+      const isRescheduled = effectiveMin > baseMin;
+      const fmt = minutesToHHMM(effectiveMin);
+
+      results.push({
+        doseIndex: i,
+        originalTime,
+        effectiveTime: fmt.hhmm,
+        effectiveMinutes: effectiveMin,
+        isNextDay: fmt.isNextDay,
+        isRescheduled,
+      });
+
+      if (isRescheduled) {
+        minNextTimeMin = effectiveMin + intervalMin;
+      }
+    }
+  }
+
+  return results;
+}
+
 /**
  * 根據每日服用次數提供最符合日常作息嘅預設相隔小時數
  */
