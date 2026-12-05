@@ -1,0 +1,554 @@
+import { useMemo, useState } from 'react';
+import {
+  BellRing,
+  Check,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  HeartPulse,
+  Pill,
+  Plus,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import {
+  AppSettings,
+  BloodPressureRecord,
+  MedLog,
+  Medication,
+  TIME_SLOTS,
+  TimeSlotId,
+} from '../types/health';
+import {
+  classifyBP,
+  formatDateHK,
+  formatTimeHHMM,
+  shiftDateKey,
+  toLocalDateKey,
+} from '../utils/healthHelpers';
+import { SlotIcon } from './SlotIcon';
+
+interface TodayTabProps {
+  medications: Medication[];
+  medLogs: MedLog[];
+  bpRecords: BloodPressureRecord[];
+  settings: AppSettings;
+  onToggleMedLog: (medId: string, slot: TimeSlotId, dateKey: string, customTimeHHMM?: string) => void;
+  onCheckInSlot: (medIds: string[], slot: TimeSlotId, dateKey: string) => void;
+  onUpdateMedLogTime: (log: MedLog, newTimeHHMM: string) => void;
+  onOpenBPModal: () => void;
+  onGoToSettings: () => void;
+}
+
+export function TodayTab({
+  medications,
+  medLogs,
+  bpRecords,
+  settings,
+  onToggleMedLog,
+  onCheckInSlot,
+  onUpdateMedLogTime,
+  onOpenBPModal,
+  onGoToSettings,
+}: TodayTabProps) {
+  const todayKey = toLocalDateKey();
+  const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [previewPhoto, setPreviewPhoto] = useState<{ src: string; title: string; dosage: string } | null>(null);
+  const [editingTimeTarget, setEditingTimeTarget] = useState<{
+    med: Medication;
+    slot: TimeSlotId;
+    existingLog?: MedLog;
+    timeValue: string;
+  } | null>(null);
+
+  const isToday = selectedDate === todayKey;
+  const activeMeds = useMemo(() => medications.filter((m) => m.active), [medications]);
+
+  // Build map of logs for selectedDate: `${medId}__${slot}` -> MedLog
+  const dateLogMap = useMemo(() => {
+    const map = new Map<string, MedLog>();
+    for (const log of medLogs) {
+      if (log.date === selectedDate) {
+        map.set(`${log.medicationId}__${log.slot}`, log);
+      }
+    }
+    return map;
+  }, [medLogs, selectedDate]);
+
+  // Group active meds by time slot
+  const slotGroups = useMemo(() => {
+    return TIME_SLOTS.map((slotMeta) => {
+      const meds = activeMeds.filter((m) => m.slots.includes(slotMeta.id));
+      const scheduledTime = settings.slotReminderTimes[slotMeta.id] || slotMeta.defaultTime;
+      const untakenMeds = meds.filter((m) => !dateLogMap.has(`${m.id}__${slotMeta.id}`));
+      return {
+        slotMeta,
+        scheduledTime,
+        meds,
+        untakenMeds,
+        allTaken: meds.length > 0 && untakenMeds.length === 0,
+      };
+    }).filter((g) => g.meds.length > 0);
+  }, [activeMeds, dateLogMap, settings.slotReminderTimes]);
+
+  const totalScheduled = slotGroups.reduce((sum, g) => sum + g.meds.length, 0);
+  const totalTaken = slotGroups.reduce(
+    (sum, g) => sum + (g.meds.length - g.untakenMeds.length),
+    0
+  );
+  const progressPct = totalScheduled > 0 ? Math.round((totalTaken / totalScheduled) * 100) : 0;
+
+  // Determine due/overdue slots for today
+  const dueSlotsToday = useMemo(() => {
+    if (!isToday) return [];
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    return slotGroups.filter((g) => {
+      if (g.untakenMeds.length === 0) return false;
+      const [hh, mm] = g.scheduledTime.split(':').map(Number);
+      const slotMin = (hh || 0) * 60 + (mm || 0);
+      return nowMin >= slotMin - 15;
+    });
+  }, [isToday, slotGroups]);
+
+  // Latest BP record for selectedDate (or overall latest)
+  const latestBP = useMemo(() => {
+    const sorted = [...bpRecords].sort(
+      (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
+    );
+    const sameDay = sorted.find((r) => toLocalDateKey(new Date(r.measuredAt)) === selectedDate);
+    return { record: sameDay ?? sorted[0] ?? null, isSameDay: Boolean(sameDay) };
+  }, [bpRecords, selectedDate]);
+
+  const latestBPStatus = latestBP.record
+    ? classifyBP(latestBP.record.systolic, latestBP.record.diastolic)
+    : null;
+
+  const openTimeEditor = (med: Medication, slot: TimeSlotId, existingLog?: MedLog) => {
+    const defaultHHMM = existingLog
+      ? formatTimeHHMM(existingLog.takenAt)
+      : settings.slotReminderTimes[slot] || '08:30';
+    setEditingTimeTarget({ med, slot, existingLog, timeValue: defaultHHMM });
+  };
+
+  const handleSaveCustomTime = () => {
+    if (!editingTimeTarget) return;
+    if (editingTimeTarget.existingLog) {
+      onUpdateMedLogTime(editingTimeTarget.existingLog, editingTimeTarget.timeValue);
+    } else {
+      onToggleMedLog(
+        editingTimeTarget.med.id,
+        editingTimeTarget.slot,
+        selectedDate,
+        editingTimeTarget.timeValue
+      );
+    }
+    setEditingTimeTarget(null);
+  };
+
+  return (
+    <div className="space-y-5 pb-6">
+      {/* Date Navigation Bar */}
+      <div className="flex items-center justify-between rounded-2xl bg-white p-3 shadow-sm border border-slate-200">
+        <button
+          type="button"
+          onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
+          className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-slate-200"
+          aria-label="前一日"
+        >
+          <ChevronLeft className="w-7 h-7" />
+        </button>
+
+        <div className="text-center">
+          <div className="flex items-center justify-center gap-2">
+            <span className="text-lg font-bold text-slate-900">
+              {isToday ? '今日' : '補登 / 查看'} · {formatDateHK(selectedDate)}
+            </span>
+          </div>
+          {!isToday && (
+            <button
+              type="button"
+              onClick={() => setSelectedDate(todayKey)}
+              className="mt-1 inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-0.5 text-sm font-bold text-teal-800"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              返回今日
+            </button>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
+          disabled={isToday}
+          className={`flex h-12 w-12 items-center justify-center rounded-xl ${
+            isToday
+              ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+              : 'bg-slate-100 text-slate-800 active:bg-slate-200'
+          }`}
+          aria-label="後一日"
+        >
+          <ChevronRight className="w-7 h-7" />
+        </button>
+      </div>
+
+      {/* Due / Overdue Reminder Alert */}
+      {dueSlotsToday.length > 0 && (
+        <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 shadow-sm">
+          <div className="flex items-start gap-3">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
+              <BellRing className="w-6 h-6" />
+            </div>
+            <div className="flex-1">
+              <p className="font-bold text-amber-950 text-lg">夠鐘食藥喇！</p>
+              <p className="text-sm text-amber-900 mt-0.5">
+                以下時段仲未打卡：
+                <span className="font-bold">
+                  {dueSlotsToday.map((g) => `${g.slotMeta.label}（${g.scheduledTime}）`).join('、')}
+                </span>
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Progress & Quick BP Card */}
+      <div className="grid grid-cols-1 gap-4">
+        {/* Daily Med Progress Summary */}
+        <div className="rounded-3xl bg-gradient-to-br from-teal-700 to-teal-800 p-5 text-white shadow-md">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-teal-100 text-sm font-medium">
+                {isToday ? '今日食藥進度' : `${formatDateHK(selectedDate)} 食藥進度`}
+              </p>
+              <p className="text-3xl font-extrabold mt-1">
+                {totalTaken} <span className="text-xl font-semibold text-teal-200">/ {totalScheduled} 次</span>
+              </p>
+            </div>
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/15 text-xl font-extrabold">
+              {progressPct}%
+            </div>
+          </div>
+          <div className="mt-4 h-3.5 w-full overflow-hidden rounded-full bg-teal-950/40">
+            <div
+              className="h-full rounded-full bg-emerald-300 transition-all duration-300"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          {totalScheduled > 0 && totalTaken === totalScheduled && (
+            <p className="mt-3 flex items-center gap-1.5 text-sm font-bold text-emerald-200">
+              <CheckCircle2 className="w-5 h-5" />
+              好叻！今日所有常規藥物已經食齊！
+            </p>
+          )}
+        </div>
+
+        {/* Quick Blood Pressure Card */}
+        <div className="rounded-3xl bg-white p-4 shadow-sm border-2 border-slate-200">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-700">
+                <HeartPulse className="w-7 h-7" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-slate-500">
+                  {latestBP.record
+                    ? latestBP.isSameDay
+                      ? `當日血壓 (${formatTimeHHMM(latestBP.record.measuredAt)})`
+                      : '最近一次血壓'
+                    : '血壓與脈搏'}
+                </p>
+                {latestBP.record && latestBPStatus ? (
+                  <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                    <span className="text-xl font-extrabold text-slate-900">
+                      {latestBP.record.systolic}/{latestBP.record.diastolic}
+                    </span>
+                    <span className="text-sm text-slate-600">
+                      脈搏 {latestBP.record.pulse}
+                    </span>
+                    <span
+                      className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold ${latestBPStatus.badgeClass}`}
+                    >
+                      {latestBPStatus.shortLabel}
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-base font-bold text-slate-700 mt-0.5">暫未有血壓紀錄</p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenBPModal}
+              className="flex h-13 shrink-0 items-center gap-1.5 rounded-2xl bg-rose-600 px-4 font-bold text-white shadow-sm hover:bg-rose-700 active:scale-95"
+            >
+              <Plus className="w-5 h-5" />
+              記血壓
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Empty Medications State */}
+      {slotGroups.length === 0 ? (
+        <div className="rounded-3xl border-2 border-dashed border-slate-300 bg-white p-8 text-center">
+          <Pill className="mx-auto h-12 w-12 text-slate-400" />
+          <h3 className="mt-3 text-xl font-bold text-slate-800">未設定常規藥物</h3>
+          <p className="mt-1.5 text-slate-600">
+            請先到「藥物設定」加入日常需要服用嘅藥物，仲可以影低藥物相片方便認藥。
+          </p>
+          <button
+            type="button"
+            onClick={onGoToSettings}
+            className="mt-5 h-14 rounded-2xl bg-teal-700 px-6 font-bold text-white shadow"
+          >
+            前往設定藥物
+          </button>
+        </div>
+      ) : (
+        /* Time-Slot Medication Cards */
+        <div className="space-y-4">
+          {slotGroups.map(({ slotMeta, scheduledTime, meds, untakenMeds, allTaken }) => (
+            <section
+              key={slotMeta.id}
+              className={`rounded-3xl border-2 bg-white shadow-sm overflow-hidden ${
+                allTaken ? 'border-emerald-300' : 'border-slate-200'
+              }`}
+            >
+              {/* Slot Header */}
+              <div
+                className={`flex items-center justify-between px-4 py-3.5 border-b ${
+                  allTaken ? 'bg-emerald-50 border-emerald-200' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className={`flex h-10 w-10 items-center justify-center rounded-xl ${slotMeta.badgeBg} ${slotMeta.badgeText}`}
+                  >
+                    <SlotIcon slot={slotMeta.id} className="w-6 h-6" />
+                  </span>
+                  <div>
+                    <h3 className="text-lg font-extrabold text-slate-900">{slotMeta.label}</h3>
+                    <p className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                      <Clock className="w-3.5 h-3.5" />
+                      建議時間 {scheduledTime}
+                    </p>
+                  </div>
+                </div>
+
+                <span
+                  className={`rounded-full px-3 py-1 text-sm font-bold ${
+                    allTaken
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-amber-100 text-amber-900 border border-amber-300'
+                  }`}
+                >
+                  {allTaken ? '已食齊' : `未食 ${untakenMeds.length} 隻`}
+                </span>
+              </div>
+
+              {/* One-tap Check-in Big Button for the Slot */}
+              {!allTaken && (
+                <div className="px-4 pt-4">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onCheckInSlot(
+                        untakenMeds.map((m) => m.id),
+                        slotMeta.id,
+                        selectedDate
+                      )
+                    }
+                    className="flex h-15 w-full items-center justify-center gap-2.5 rounded-2xl bg-teal-700 text-lg font-extrabold text-white shadow-md hover:bg-teal-800 active:scale-[0.98] transition"
+                  >
+                    <Check className="w-7 h-7 stroke-[3]" />
+                    {isToday
+                      ? `一鍵打卡：我已食「${slotMeta.label}」藥`
+                      : `補登打卡：「${slotMeta.label}」全組已食`}
+                  </button>
+                </div>
+              )}
+
+              {/* Individual Medication Rows */}
+              <div className="divide-y divide-slate-100 p-4 space-y-3">
+                {meds.map((med) => {
+                  const log = dateLogMap.get(`${med.id}__${slotMeta.id}`);
+                  const isTaken = Boolean(log);
+
+                  return (
+                    <div
+                      key={med.id}
+                      className={`flex items-center gap-3.5 pt-3 first:pt-0 rounded-2xl transition`}
+                    >
+                      {/* Pill Photo Thumbnail */}
+                      {med.photoDataUrl ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewPhoto({
+                              src: med.photoDataUrl!,
+                              title: med.name,
+                              dosage: med.dosage,
+                            })
+                          }
+                          className="relative h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 border-slate-200 bg-slate-100 shadow-xs active:scale-95"
+                          aria-label={`放大查看 ${med.name} 藥物相片`}
+                        >
+                          <img
+                            src={med.photoDataUrl}
+                            alt={med.name}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                      ) : (
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-200 bg-slate-100 text-teal-700">
+                          <Pill className="w-8 h-8" />
+                        </div>
+                      )}
+
+                      {/* Med Info */}
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`font-bold text-base leading-snug ${
+                            isTaken ? 'text-slate-500' : 'text-slate-900'
+                          }`}
+                        >
+                          {med.name}
+                        </p>
+                        <p className="text-sm font-semibold text-teal-800 mt-0.5">
+                          劑量：{med.dosage}
+                        </p>
+                        {med.notes && (
+                          <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{med.notes}</p>
+                        )}
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                          {isTaken && log ? (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              已食 · {formatTimeHHMM(log.takenAt)}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center rounded-lg bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-600">
+                              未食
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openTimeEditor(med, slotMeta.id, log)}
+                            className="text-xs font-bold text-teal-700 underline underline-offset-2 py-0.5"
+                          >
+                            {isTaken ? '修改時間' : '補登時間'}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Individual Check Toggle Button */}
+                      <button
+                        type="button"
+                        onClick={() => onToggleMedLog(med.id, slotMeta.id, selectedDate)}
+                        className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 font-bold transition active:scale-95 ${
+                          isTaken
+                            ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                            : 'border-slate-300 bg-white text-slate-400 hover:border-teal-600'
+                        }`}
+                        aria-label={isTaken ? `取消 ${med.name} 已食狀態` : `標記 ${med.name} 已食`}
+                      >
+                        <Check className="w-7 h-7 stroke-[3]" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {/* Photo Lightbox Modal */}
+      {previewPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-5"
+          onClick={() => setPreviewPhoto(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="w-full max-w-md rounded-3xl bg-white p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-3">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">{previewPhoto.title}</h3>
+                <p className="text-sm font-semibold text-teal-700">劑量：{previewPhoto.dosage}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewPhoto(null)}
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-800"
+                aria-label="關閉預覽"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+            <img
+              src={previewPhoto.src}
+              alt={previewPhoto.title}
+              className="w-full max-h-[60vh] rounded-2xl object-contain bg-slate-50"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Edit / Backfill Time Modal */}
+      {editingTimeTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <h3 className="text-xl font-bold text-slate-900">
+              {editingTimeTarget.existingLog ? '修改服藥時間' : '手動補登服藥時間'}
+            </h3>
+            <p className="text-base text-slate-700">
+              藥物：<span className="font-bold">{editingTimeTarget.med.name}</span>
+              <br />
+              日期：<span className="font-bold">{formatDateHK(selectedDate)}</span>
+            </p>
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-1.5">
+                實際食藥時間
+              </label>
+              <input
+                type="time"
+                value={editingTimeTarget.timeValue}
+                onChange={(e) =>
+                  setEditingTimeTarget({ ...editingTimeTarget, timeValue: e.target.value })
+                }
+                className="h-14 w-full rounded-2xl border-2 border-slate-300 px-4 text-xl font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingTimeTarget(null)}
+                className="h-13 flex-1 rounded-2xl border-2 border-slate-300 font-bold text-slate-700"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveCustomTime}
+                className="h-13 flex-[1.5] rounded-2xl bg-teal-700 font-bold text-white"
+              >
+                確認儲存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

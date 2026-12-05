@@ -1,0 +1,503 @@
+import React, { useRef, useState } from 'react';
+import {
+  Bell,
+  Download,
+  Pencil,
+  Pill,
+  Plus,
+  RefreshCw,
+  Smartphone,
+  Trash2,
+  Type,
+  Upload,
+  Volume2,
+} from 'lucide-react';
+import {
+  AppSettings,
+  BackupPayload,
+  Medication,
+  TIME_SLOTS,
+  TIME_SLOT_MAP,
+  TimeSlotId,
+} from '../types/health';
+import { playReminderChime, toLocalDateKey } from '../utils/healthHelpers';
+import { MedicationFormModal } from './MedicationFormModal';
+import { SlotIcon } from './SlotIcon';
+
+interface SettingsTabProps {
+  medications: Medication[];
+  settings: AppSettings;
+  canInstallPWA: boolean;
+  onPromptInstallPWA: () => void;
+  onSaveMedication: (med: Medication) => void;
+  onDeleteMedication: (id: string) => void;
+  onUpdateSettings: (next: AppSettings) => void;
+  onExportJSON: () => Promise<BackupPayload>;
+  onImportJSON: (payload: BackupPayload) => Promise<void>;
+  onRestoreSample: () => Promise<void>;
+  onClearAll: () => Promise<void>;
+}
+
+export function SettingsTab({
+  medications,
+  settings,
+  canInstallPWA,
+  onPromptInstallPWA,
+  onSaveMedication,
+  onDeleteMedication,
+  onUpdateSettings,
+  onExportJSON,
+  onImportJSON,
+  onRestoreSample,
+  onClearAll,
+}: SettingsTabProps) {
+  const [editingMed, setEditingMed] = useState<Medication | null>(null);
+  const [showMedForm, setShowMedForm] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string>('');
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  const showToast = (msg: string) => {
+    setStatusMessage(msg);
+    window.setTimeout(() => setStatusMessage(''), 4000);
+  };
+
+  const handleToggleReminders = async () => {
+    const nextEnabled = !settings.remindersEnabled;
+    if (nextEnabled && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        try {
+          const perm = await Notification.requestPermission();
+          if (perm !== 'granted') {
+            showToast('未能取得系統通知權限，仍會在開啟 App 時顯示畫面及聲音提醒。');
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    onUpdateSettings({ ...settings, remindersEnabled: nextEnabled });
+    showToast(nextEnabled ? '已開啟食藥提醒功能！' : '已暫停食藥提醒。');
+  };
+
+  const handleTestReminder = () => {
+    if (settings.soundEnabled) {
+      playReminderChime();
+    }
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification('安心健康簿 · 食藥提醒測試', {
+          body: '夠鐘食藥喇！請記得按時食藥同飲杯暖水。',
+          icon: './icons/icon-192.png',
+        });
+      } catch {
+        // Fallback for iOS/Safari where direct Notification constructor may throw
+      }
+    }
+    showToast('已發送測試提醒！如未聽到提示音，請檢查手機有冇靜音。');
+  };
+
+  const handleSlotTimeChange = (slotId: TimeSlotId, value: string) => {
+    onUpdateSettings({
+      ...settings,
+      slotReminderTimes: {
+        ...settings.slotReminderTimes,
+        [slotId]: value,
+      },
+    });
+  };
+
+  const handleDownloadBackup = async () => {
+    try {
+      const payload = await onExportJSON();
+      const json = JSON.stringify(payload, null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `安心健康簿_完整備份_${toLocalDateKey()}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('已下載完整 JSON 備份檔案（包含藥物相片及全部紀錄）！');
+    } catch {
+      showToast('匯出備份失敗，請稍後再試。');
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as BackupPayload;
+      if (
+        !window.confirm(
+          `確定要從呢個備份還原資料？（包含 ${parsed.medications?.length ?? 0} 種藥物、${parsed.bpRecords?.length ?? 0} 筆血壓紀錄，將會覆蓋現有資料）`
+        )
+      ) {
+        return;
+      }
+      await onImportJSON(parsed);
+      showToast('資料還原成功！');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '無法讀取備份檔案，請確認格式正確。');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="space-y-6 pb-8">
+      {/* Feedback Toast Banner */}
+      {statusMessage && (
+        <div className="rounded-2xl border-2 border-teal-500 bg-teal-50 px-4 py-3 font-bold text-teal-900 shadow-sm">
+          {statusMessage}
+        </div>
+      )}
+
+      {/* 1. Routine Medications Management */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xl font-extrabold text-slate-900">常規藥物清單</h2>
+          <button
+            type="button"
+            onClick={() => {
+              setEditingMed(null);
+              setShowMedForm(true);
+            }}
+            className="flex h-12 items-center gap-1.5 rounded-2xl bg-teal-700 px-4 font-bold text-white shadow-sm hover:bg-teal-800 active:scale-95"
+          >
+            <Plus className="w-5 h-5" />
+            新增藥物
+          </button>
+        </div>
+
+        {medications.length === 0 ? (
+          <div className="rounded-3xl border-2 border-dashed border-slate-300 bg-white p-6 text-center text-slate-500">
+            暫時未有藥物，點擊右上角「新增藥物」即可加入並影藥物相。
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {medications.map((med) => (
+              <div
+                key={med.id}
+                className="flex items-center gap-3.5 rounded-3xl border-2 border-slate-200 bg-white p-4 shadow-xs"
+              >
+                {med.photoDataUrl ? (
+                  <img
+                    src={med.photoDataUrl}
+                    alt={med.name}
+                    className="h-18 w-18 shrink-0 rounded-2xl object-cover border border-slate-200"
+                  />
+                ) : (
+                  <div className="flex h-18 w-18 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-teal-700 border border-slate-200">
+                    <Pill className="w-8 h-8" />
+                  </div>
+                )}
+
+                <div className="min-w-0 flex-1">
+                  <p className="text-lg font-extrabold text-slate-900 leading-snug">{med.name}</p>
+                  <p className="text-sm font-bold text-teal-800 mt-0.5">劑量：{med.dosage}</p>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {med.slots.map((s) => (
+                      <span
+                        key={s}
+                        className={`inline-flex items-center rounded-lg px-2 py-0.5 text-xs font-bold ${
+                          TIME_SLOT_MAP[s]?.badgeBg ?? 'bg-slate-100'
+                        } ${TIME_SLOT_MAP[s]?.badgeText ?? 'text-slate-700'}`}
+                      >
+                        {TIME_SLOT_MAP[s]?.label ?? s}
+                      </span>
+                    ))}
+                  </div>
+                  {med.notes && (
+                    <p className="mt-1 text-xs text-slate-500 line-clamp-2">{med.notes}</p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingMed(med);
+                      setShowMedForm(true);
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 active:bg-slate-200"
+                    aria-label={`修改 ${med.name}`}
+                  >
+                    <Pencil className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm(`確定要刪除「${med.name}」？`)) {
+                        onDeleteMedication(med.id);
+                      }
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-700 active:bg-red-100"
+                    aria-label={`刪除 ${med.name}`}
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* 2. Reminder Schedule Settings */}
+      <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <Bell className="w-6 h-6 text-teal-700" />
+            <h2 className="text-xl font-extrabold text-slate-900">食藥提醒時間</h2>
+          </div>
+          <button
+            type="button"
+            onClick={handleTestReminder}
+            className="rounded-xl bg-teal-50 border border-teal-300 px-3 py-1.5 text-sm font-bold text-teal-800 active:bg-teal-100"
+          >
+            測試提醒
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl bg-slate-50 p-3.5">
+          <div>
+            <p className="font-bold text-slate-900">開啟定時提醒</p>
+            <p className="text-xs text-slate-500">到點時發出通知及畫面提示</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.remindersEnabled}
+            onClick={handleToggleReminders}
+            className={`relative h-9 w-16 rounded-full transition ${
+              settings.remindersEnabled ? 'bg-teal-600' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`absolute top-1 left-1 h-7 w-7 rounded-full bg-white shadow transition-transform ${
+                settings.remindersEnabled ? 'translate-x-7' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between rounded-2xl bg-slate-50 p-3.5">
+          <div className="flex items-center gap-2">
+            <Volume2 className="w-5 h-5 text-slate-600" />
+            <div>
+              <p className="font-bold text-slate-900">柔和提示音</p>
+              <p className="text-xs text-slate-500">提醒時播放輕柔鈴聲</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={settings.soundEnabled}
+            onClick={() =>
+              onUpdateSettings({ ...settings, soundEnabled: !settings.soundEnabled })
+            }
+            className={`relative h-9 w-16 rounded-full transition ${
+              settings.soundEnabled ? 'bg-teal-600' : 'bg-slate-300'
+            }`}
+          >
+            <span
+              className={`absolute top-1 left-1 h-7 w-7 rounded-full bg-white shadow transition-transform ${
+                settings.soundEnabled ? 'translate-x-7' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="space-y-2.5 pt-1">
+          <p className="text-sm font-bold text-slate-600">自訂各時段提醒時間：</p>
+          {TIME_SLOTS.map((slot) => (
+            <div
+              key={slot.id}
+              className="flex items-center justify-between rounded-2xl border border-slate-200 px-3.5 py-2.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-9 w-9 items-center justify-center rounded-xl ${slot.badgeBg} ${slot.badgeText}`}
+                >
+                  <SlotIcon slot={slot.id} className="w-5 h-5" />
+                </span>
+                <span className="font-bold text-slate-800">{slot.label}</span>
+              </div>
+              <input
+                type="time"
+                value={settings.slotReminderTimes[slot.id] || slot.defaultTime}
+                onChange={(e) => handleSlotTimeChange(slot.id, e.target.value)}
+                className="h-11 rounded-xl border-2 border-slate-300 px-3 font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* 3. Accessibility & Profile */}
+      <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="flex items-center gap-2.5">
+          <Type className="w-6 h-6 text-teal-700" />
+          <h2 className="text-xl font-extrabold text-slate-900">顯示與個人稱呼</h2>
+        </div>
+
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-2">字體大小</label>
+          <div className="grid grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...settings, fontSize: 'normal' })}
+              className={`h-14 rounded-2xl border-2 font-bold ${
+                settings.fontSize === 'normal'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-300 bg-white text-slate-700'
+              }`}
+            >
+              標準大字 (18px)
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateSettings({ ...settings, fontSize: 'large' })}
+              className={`h-14 rounded-2xl border-2 text-lg font-bold ${
+                settings.fontSize === 'large'
+                  ? 'border-teal-600 bg-teal-50 text-teal-900'
+                  : 'border-slate-300 bg-white text-slate-700'
+              }`}
+            >
+              特大字體 (21px)
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-bold text-slate-700 mb-1.5">
+            長輩 / 使用者稱呼 <span className="font-normal text-slate-500">（顯示於覆診報告頂部）</span>
+          </label>
+          <input
+            type="text"
+            value={settings.userName}
+            onChange={(e) => onUpdateSettings({ ...settings, userName: e.target.value })}
+            placeholder="例如：陳伯伯、媽媽"
+            className="h-13 w-full rounded-2xl border-2 border-slate-300 px-4 font-semibold text-slate-900 focus:border-teal-600 focus:outline-none"
+          />
+        </div>
+      </section>
+
+      {/* 4. JSON Backup & Restore */}
+      <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        <div>
+          <h2 className="text-xl font-extrabold text-slate-900">資料備份與還原</h2>
+          <p className="text-sm text-slate-600 mt-1">
+            所有健康資料均安全儲存於本機，無需登入。更換手機前請先匯出 JSON 備份檔。
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={handleDownloadBackup}
+            className="flex h-14 items-center justify-center gap-2 rounded-2xl bg-slate-900 font-bold text-white shadow-xs active:bg-slate-800"
+          >
+            <Download className="w-5 h-5" />
+            匯出 JSON 備份
+          </button>
+          <button
+            type="button"
+            onClick={() => importInputRef.current?.click()}
+            className="flex h-14 items-center justify-center gap-2 rounded-2xl border-2 border-slate-800 bg-white font-bold text-slate-900 active:bg-slate-100"
+          >
+            <Upload className="w-5 h-5" />
+            匯入 JSON 還原
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept="application/json,.json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+          <button
+            type="button"
+            onClick={async () => {
+              if (window.confirm('確定要重新載入示範藥物及血壓數據？（會覆蓋現有紀錄）')) {
+                await onRestoreSample();
+                showToast('已載入示範資料。');
+              }
+            }}
+            className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-slate-100 px-3.5 text-sm font-bold text-slate-700"
+          >
+            <RefreshCw className="w-4 h-4" />
+            重新載入示範資料
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              if (window.confirm('警告：此操作會永久清空所有藥物、食藥打卡及血壓紀錄！確定清空？')) {
+                await onClearAll();
+                showToast('已清空所有紀錄。');
+              }
+            }}
+            className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-red-50 px-3.5 text-sm font-bold text-red-700"
+          >
+            <Trash2 className="w-4 h-4" />
+            清空全部資料
+          </button>
+        </div>
+      </section>
+
+      {/* 5. Add to Home Screen Guide */}
+      <section className="rounded-3xl border-2 border-teal-200 bg-teal-50/70 p-5 space-y-3">
+        <div className="flex items-center gap-2.5">
+          <Smartphone className="w-6 h-6 text-teal-800" />
+          <h2 className="text-lg font-extrabold text-teal-950">安裝到手機主畫面（離線可用）</h2>
+        </div>
+
+        {canInstallPWA && (
+          <button
+            type="button"
+            onClick={onPromptInstallPWA}
+            className="flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-teal-700 font-bold text-white shadow-md"
+          >
+            <Smartphone className="w-5 h-5" />
+            一鍵安裝「安心健康簿」到桌面
+          </button>
+        )}
+
+        <ul className="space-y-1.5 text-sm text-teal-950 leading-relaxed">
+          <li>
+            <span className="font-bold">iPhone (Safari)：</span>
+            點選底部「分享」圖示 → 向下滑揀選「加入主畫面」→ 按右上角「新增」。
+          </li>
+          <li>
+            <span className="font-bold">Android (Chrome)：</span>
+            點選右上角「⋮」選單 → 揀選「加到主畫面」或「安裝應用程式」。
+          </li>
+        </ul>
+      </section>
+
+      {/* Add/Edit Medication Modal */}
+      {showMedForm && (
+        <MedicationFormModal
+          initialMed={editingMed}
+          onSave={(med) => {
+            onSaveMedication(med);
+            setShowMedForm(false);
+            setEditingMed(null);
+            showToast(`已儲存藥物「${med.name}」`);
+          }}
+          onClose={() => {
+            setShowMedForm(false);
+            setEditingMed(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}

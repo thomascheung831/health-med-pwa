@@ -1,0 +1,272 @@
+import { BloodPressureRecord, MedLog, Medication, TIME_SLOT_MAP } from '../types/health';
+
+export type BPLevel = 'normal' | 'elevated' | 'high' | 'low';
+
+export interface BPClassification {
+  level: BPLevel;
+  label: string;
+  shortLabel: string;
+  advice: string;
+  badgeClass: string;
+  cardBorderClass: string;
+  cardBgClass: string;
+  textClass: string;
+  dotColor: string;
+}
+
+/**
+ * 根據香港衞生署及世界衞生組織指引分類血壓狀態
+ * - 過高 (高血壓警示): 上壓 >= 140 或 下壓 >= 90
+ * - 偏高 (正常偏高): 上壓 120-139 或 下壓 80-89
+ * - 偏低: 上壓 < 90 或 下壓 < 60
+ * - 正常: 上壓 90-119 且 下壓 60-79
+ */
+export function classifyBP(systolic: number, diastolic: number): BPClassification {
+  if (systolic >= 140 || diastolic >= 90) {
+    return {
+      level: 'high',
+      label: '過高警示',
+      shortLabel: '過高',
+      advice: '血壓過高！建議靜坐休息 5 分鐘後再量度。如持續過高或感頭暈不適，請盡快求醫。',
+      badgeClass: 'bg-red-100 text-red-900 border-red-400',
+      cardBorderClass: 'border-red-400',
+      cardBgClass: 'bg-red-50',
+      textClass: 'text-red-700',
+      dotColor: '#DC2626',
+    };
+  }
+  if (systolic >= 120 || diastolic >= 80) {
+    return {
+      level: 'elevated',
+      label: '血壓偏高',
+      shortLabel: '偏高',
+      advice: '血壓稍微偏高，建議保持少鹽清淡飲食，按時食藥並繼續觀察。',
+      badgeClass: 'bg-amber-100 text-amber-950 border-amber-400',
+      cardBorderClass: 'border-amber-400',
+      cardBgClass: 'bg-amber-50',
+      textClass: 'text-amber-700',
+      dotColor: '#D97706',
+    };
+  }
+  if (systolic < 90 || diastolic < 60) {
+    return {
+      level: 'low',
+      label: '血壓偏低',
+      shortLabel: '偏低',
+      advice: '血壓偏低，起身時請放慢動作避免頭暈，如有不適請諮詢醫生。',
+      badgeClass: 'bg-sky-100 text-sky-900 border-sky-400',
+      cardBorderClass: 'border-sky-400',
+      cardBgClass: 'bg-sky-50',
+      textClass: 'text-sky-700',
+      dotColor: '#0284C7',
+    };
+  }
+  return {
+    level: 'normal',
+    label: '血壓正常',
+    shortLabel: '正常',
+    advice: '血壓數值理想！請繼續保持按時服藥及良好作息。',
+    badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-400',
+    cardBorderClass: 'border-emerald-400',
+    cardBgClass: 'bg-emerald-50',
+    textClass: 'text-emerald-700',
+    dotColor: '#15803D',
+  };
+}
+
+export function generateId(prefix = 'id'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function toLocalDateKey(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function toDateTimeLocalInput(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  const hh = String(date.getHours()).padStart(2, '0');
+  const mm = String(date.getMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d}T${hh}:${mm}`;
+}
+
+export function formatTimeHHMM(isoString: string): string {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '--:--';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+const WEEKDAYS_HK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
+
+export function formatDateHK(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3) return dateKey;
+  const d = new Date(parts[0], parts[1] - 1, parts[2]);
+  return `${parts[1]}月${parts[2]}日（${WEEKDAYS_HK[d.getDay()]}）`;
+}
+
+export function formatShortDate(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3) return dateKey;
+  return `${parts[1]}/${parts[2]}`;
+}
+
+export function formatDateTimeHK(isoString: string): string {
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return isoString;
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${m}月${day}日 ${hh}:${mm}`;
+}
+
+export function shiftDateKey(dateKey: string, deltaDays: number): string {
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d + deltaDays);
+  return toLocalDateKey(dt);
+}
+
+/**
+ * 壓縮藥物照片以便快速離線儲存於 IndexedDB 及 JSON 備份
+ */
+export function compressImageFile(file: File, maxDim = 480, quality = 0.78): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('讀取圖片失敗'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('圖片格式不支援'));
+      img.onload = () => {
+        let { width, height } = img;
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('無法處理圖片'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = reader.result as string;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/**
+ * 播放溫和的食藥提醒提示音（無需外部音檔，完全離線可用）
+ */
+export function playReminderChime(): void {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const notes = [523.25, 659.25, 783.99]; // C5, E5, G5 柔和三和弦
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      const start = ctx.currentTime + idx * 0.16;
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.48);
+    });
+  } catch {
+    // Ignore autoplay restriction errors silently
+  }
+}
+
+/**
+ * 匯出 CSV（附帶 UTF-8 BOM 確保 Excel 正常顯示繁體中文）
+ */
+export function exportHealthCSV(
+  bpRecords: BloodPressureRecord[],
+  medLogs: MedLog[],
+  medications: Medication[]
+): void {
+  const medMap = new Map(medications.map((m) => [m.id, m]));
+  const escape = (val: string | number | undefined) => {
+    const s = String(val ?? '');
+    if (s.includes(',') || s.includes('"') || s.includes('\n')) {
+      return `"${s.replace(/"/g, '""')}"`;
+    }
+    return s;
+  };
+
+  const lines: string[] = [];
+  lines.push('=== 血壓與脈搏紀錄 ===');
+  lines.push(['日期時間', '上壓 (mmHg)', '下壓 (mmHg)', '脈搏 (次/分)', '狀態評估', '量度手臂', '備註'].join(','));
+  const sortedBP = [...bpRecords].sort(
+    (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
+  );
+  for (const r of sortedBP) {
+    const status = classifyBP(r.systolic, r.diastolic).label;
+    const arm = r.arm === 'left' ? '左手' : r.arm === 'right' ? '右手' : '';
+    lines.push(
+      [
+        escape(formatDateTimeHK(r.measuredAt)),
+        r.systolic,
+        r.diastolic,
+        r.pulse,
+        escape(status),
+        escape(arm),
+        escape(r.note),
+      ].join(',')
+    );
+  }
+
+  lines.push('');
+  lines.push('=== 食藥打卡紀錄 ===');
+  lines.push(['日期', '服用時段', '藥物名稱', '劑量', '實際食藥時間', '備註'].join(','));
+  const sortedLogs = [...medLogs].sort(
+    (a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime()
+  );
+  for (const log of sortedLogs) {
+    const med = medMap.get(log.medicationId);
+    const slotLabel = TIME_SLOT_MAP[log.slot]?.label ?? log.slot;
+    lines.push(
+      [
+        escape(log.date),
+        escape(slotLabel),
+        escape(med?.name ?? '已刪除藥物'),
+        escape(med?.dosage ?? ''),
+        escape(formatTimeHHMM(log.takenAt)),
+        escape(log.note),
+      ].join(',')
+    );
+  }
+
+  const csvContent = '\uFEFF' + lines.join('\r\n');
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `安心健康簿_紀錄匯出_${toLocalDateKey()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

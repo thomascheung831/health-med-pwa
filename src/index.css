@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@layer base {
+  html {
+    font-size: 18px;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang HK", "Noto Sans TC", "Microsoft JhengHei", "Segoe UI", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.font-large {
+    font-size: 21px;
+  }
+
+  body {
+    background-color: #f8fafc;
+    color: #0f172a;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-size: inherit;
+  }
+}
+
+/* Safe area support for bottom nav */
+.pb-safe {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 0.5rem);
+}
+
+/* Print styles for Doctor Visit Summary Report */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    font-size: 13px !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .print-report-container {
+    position: static !important;
+    overflow: visible !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+}
