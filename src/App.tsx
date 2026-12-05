@@ -35,6 +35,7 @@ import {
   getEffectiveDoseSchedule,
   getMedicationStockInfo,
   playReminderChime,
+  shiftDateKey,
   toLocalDateKey,
 } from './utils/healthHelpers';
 import { DoseTarget, TodayTab } from './components/TodayTab';
@@ -125,6 +126,8 @@ export default function App() {
       const remindExact = settings.remindAtExactTime ?? true;
 
       const todayLogs = medLogs.filter((l) => l.date === today);
+      const prevDayKey = shiftDateKey(today, -1);
+      const prevDayLogs = medLogs.filter((l) => l.date === prevDayKey);
       const advanceDue: Array<{ med: Medication; targetTime: string }> = [];
       const exactDue: Array<{ med: Medication; targetTime: string }> = [];
 
@@ -133,7 +136,13 @@ export default function App() {
         const stockInfo = getMedicationStockInfo(med, medLogs);
         if (stockInfo && stockInfo.status === 'empty') continue;
 
-        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs, today, stockInfo);
+        const effectiveSchedule = getEffectiveDoseSchedule(
+          med,
+          todayLogs,
+          today,
+          stockInfo,
+          prevDayLogs
+        );
         for (const slot of effectiveSchedule) {
           if (slot.log || slot.isNextDay) continue;
 

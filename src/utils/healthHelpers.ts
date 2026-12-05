@@ -152,7 +152,8 @@ export function getEffectiveDoseSchedule(
   med: Medication,
   medLogsForDate: MedLog[],
   selectedDate?: string,
-  stockInfo?: MedStockInfo | null
+  stockInfo?: MedStockInfo | null,
+  prevDayLogs?: MedLog[]
 ): EffectiveDoseSlot[] {
   const startDate = getMedStartDate(med);
   if (selectedDate && selectedDate < startDate) {
@@ -186,8 +187,25 @@ export function getEffectiveDoseSchedule(
     }
   }
 
-  const results: EffectiveDoseSlot[] = [];
+  // 跨日順延檢查：若前一日最後一次打卡延遲（例如每日 1 次原定 02:54，昨日 03:02 先食），
+  // 今日首次食藥時間會自動順延至前次時間 + 間隔（每日 1 次為 +24 小時 -> 今日 03:02）
   let minNextTimeMin: number | null = null;
+  if (prevDayLogs && prevDayLogs.length > 0) {
+    const prevMedLogs = prevDayLogs
+      .filter((l) => l.medicationId === med.id)
+      .sort((a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime());
+    if (prevMedLogs.length > 0) {
+      const lastPrev = prevMedLogs[0];
+      const prevTakenMin = hhmmToMinutes(formatTimeHHMM(lastPrev.takenAt));
+      const carryIntervalMin = baseTimes.length === 1 ? 24 * 60 : intervalMin;
+      const carryOverMin = prevTakenMin + carryIntervalMin - 24 * 60;
+      if (carryOverMin > 0) {
+        minNextTimeMin = carryOverMin;
+      }
+    }
+  }
+
+  const results: EffectiveDoseSlot[] = [];
 
   for (let i = 0; i < baseTimes.length; i++) {
     const originalTime = baseTimes[i] || '08:00';
