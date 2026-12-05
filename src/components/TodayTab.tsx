@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BellRing,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
@@ -33,6 +34,7 @@ import {
   toLocalDateKey,
 } from '../utils/healthHelpers';
 import { MedicationFormModal } from './MedicationFormModal';
+import { MonthCalendar } from './MonthCalendar';
 
 export interface DoseTarget {
   medicationId: string;
@@ -67,6 +69,7 @@ export function TodayTab({
 }: TodayTabProps) {
   const todayKey = toLocalDateKey();
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
+  const [showCalendar, setShowCalendar] = useState(false);
   const [viewMode, setViewMode] = useState<MedViewMode>('byTime');
   const [expandedMedIds, setExpandedMedIds] = useState<Record<string, boolean>>({});
   const [previewPhoto, setPreviewPhoto] = useState<{ src: string; title: string; dosage: string } | null>(null);
@@ -268,22 +271,38 @@ export function TodayTab({
           <ChevronLeft className="w-7 h-7" />
         </button>
 
-        <div className="text-center">
-          <div className="flex items-center justify-center gap-2">
+        <div className="text-center flex-1 px-2">
+          <button
+            type="button"
+            onClick={() => setShowCalendar((v) => !v)}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-1.5 hover:bg-slate-100 active:bg-slate-200 transition"
+            aria-expanded={showCalendar}
+            aria-label="展開或收起月曆"
+          >
+            <Calendar className="w-5 h-5 text-teal-700 shrink-0" />
             <span className="text-lg font-bold text-slate-900">
               {isToday ? '今日' : isFuture ? '未來排程' : '補登 / 查看'} · {formatDateHK(selectedDate)}
             </span>
-          </div>
-          {!isToday && (
+          </button>
+          <div className="mt-1 flex items-center justify-center gap-2">
             <button
               type="button"
-              onClick={() => setSelectedDate(todayKey)}
-              className="mt-1 inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-0.5 text-sm font-bold text-teal-800"
+              onClick={() => setShowCalendar((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-3 py-0.5 text-xs font-bold text-slate-700"
             >
-              <RotateCcw className="w-3.5 h-3.5" />
-              返回今日
+              {showCalendar ? '收起月曆' : '打開月曆查看過往紀錄'}
             </button>
-          )}
+            {!isToday && (
+              <button
+                type="button"
+                onClick={() => setSelectedDate(todayKey)}
+                className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-3 py-0.5 text-xs font-bold text-teal-800"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                返回今日
+              </button>
+            )}
+          </div>
         </div>
 
         <button
@@ -300,6 +319,19 @@ export function TodayTab({
           <ChevronRight className="w-7 h-7" />
         </button>
       </div>
+
+      {/* Expandable Monthly Calendar */}
+      {showCalendar && (
+        <MonthCalendar
+          selectedDate={selectedDate}
+          earliestDate={earliestAllowedDate}
+          maxFutureDate={maxFutureDate}
+          medications={medications}
+          medLogs={medLogs}
+          onSelectDate={(d) => setSelectedDate(d)}
+          onClose={() => setShowCalendar(false)}
+        />
+      )}
 
       {/* Low-Stock / Run-Out Refill or Discontinue Alerts */}
       {lowStockAlerts.length > 0 && (
