@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   Clock,
@@ -7,6 +7,7 @@ import {
   Pill,
   Plus,
   RefreshCw,
+  ShieldCheck,
   Smartphone,
   Trash2,
   Type,
@@ -19,6 +20,10 @@ import {
   MedLog,
   Medication,
 } from '../types/health';
+import {
+  StorageDurabilityInfo,
+  requestPersistentStorage,
+} from '../db/storage';
 import {
   formatDateHK,
   getMedicationStockInfo,
@@ -59,7 +64,12 @@ export function SettingsTab({
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [showMedForm, setShowMedForm] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
+  const [storageInfo, setStorageInfo] = useState<StorageDurabilityInfo | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    requestPersistentStorage().then(setStorageInfo);
+  }, []);
 
   const showToast = (msg: string) => {
     setStatusMessage(msg);
@@ -527,13 +537,31 @@ export function SettingsTab({
         </div>
       </section>
 
-      {/* 4. JSON Backup & Restore */}
+      {/* 4. JSON Backup & Restore + Local Storage Protection Status */}
       <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div>
-          <h2 className="text-xl font-extrabold text-slate-900">資料備份與還原</h2>
-          <p className="text-sm text-slate-600 mt-1">
-            所有健康資料均安全儲存於本機，無需登入。更換手機前請先匯出 JSON 備份檔。
+          <h2 className="text-xl font-extrabold text-slate-900">資料安全保存與備份</h2>
+          <p className="text-sm text-slate-600 mt-1 leading-relaxed">
+            本系統採用「IndexedDB ＋ 雙重本機鏡像」自動保存所有紀錄，無需登入。為確保 iPhone / Android 永久保存唔會被瀏覽器自動清理，請務必將本 App「加入主畫面」使用，並定期匯出 JSON 備份檔。
           </p>
+        </div>
+
+        {/* Storage Durability Badge */}
+        <div className="flex items-start gap-2.5 rounded-2xl border border-emerald-300 bg-emerald-50 px-3.5 py-3 text-sm text-emerald-950">
+          <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold">
+              {storageInfo?.persisted
+                ? '已啟用本機持久儲存保護（防系統自動清除）'
+                : '已啟用雙重本機儲存（IndexedDB ＋ 鏡像備份）'}
+            </p>
+            {typeof storageInfo?.usageMB === 'number' && (
+              <p className="text-xs text-emerald-800 mt-0.5">
+                本機已使用空間：{storageInfo.usageMB} MB
+                {storageInfo.quotaMB ? ` / 可用上限約 ${storageInfo.quotaMB} MB` : ''}
+              </p>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

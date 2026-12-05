@@ -20,6 +20,109 @@ const STORE_MEDS = 'medications';
 const STORE_LOGS = 'medLogs';
 const STORE_BP = 'bpRecords';
 const STORE_META = 'meta';
+const MIRROR_STORAGE_KEY = 'health_med_pwa_mirror_v1';
+
+export interface StorageDurabilityInfo {
+  persisted: boolean;
+  usageMB?: number;
+  quotaMB?: number;
+}
+
+/**
+ * 向瀏覽器申請「永久本機儲存保護」，防止手機空間不足時自動清除 IndexedDB 資料
+ */
+export async function requestPersistentStorage(): Promise<StorageDurabilityInfo> {
+  let persisted = false;
+  let usageMB: number | undefined;
+  let quotaMB: number | undefined;
+  try {
+    if (navigator.storage?.persisted) {
+      persisted = await navigator.storage.persisted();
+      if (!persisted && navigator.storage.persist) {
+        persisted = await navigator.storage.persist();
+      }
+    }
+    if (navigator.storage?.estimate) {
+      const est = await navigator.storage.estimate();
+      if (typeof est.usage === 'number') {
+        usageMB = Number((est.usage / (1024 * 1024)).toFixed(2));
+      }
+      if (typeof est.quota === 'number') {
+        quotaMB = Number((est.quota / (1024 * 1024)).toFixed(0));
+      }
+    }
+  } catch {
+    // Ignore unsupported storage APIs
+  }
+  return { persisted, usageMB, quotaMB };
+}
+
+/**
+ * 同步寫入一份雙重保護鏡像到 localStorage（若超容量則自動省略相片保留所有文字與紀錄），
+ * 防止極端情況下 IndexedDB 異常導致遺失健康紀錄。
+ */
+async function syncLocalMirror(): Promise<void> {
+  try {
+    const [medications, medLogs, bpRecords, settings] = await Promise.all([
+      getAllFromStore<Medication>(STORE_MEDS),
+      getAllFromStore<MedLog>(STORE_LOGS),
+      getAllFromStore<BloodPressureRecord>(STORE_BP),
+      getSettings(),
+    ]);
+    const payload = {
+      version: 2,
+      savedAt: new Date().toISOString(),
+      medications,
+      medLogs,
+      bpRecords,
+      settings,
+    };
+    try {
+      localStorage.setItem(MIRROR_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // 若包含相片時超過 localStorage 5MB 上限，降級為保留所有核心紀錄（不含相片）
+      const litePayload = {
+        ...payload,
+        medications: medications.map((m) => ({
+          ...m,
+          photoDataUrl: undefined,
+          labelPhotoDataUrl: undefined,
+        })),
+      };
+      try {
+        localStorage.setItem(MIRROR_STORAGE_KEY, JSON.stringify(litePayload));
+      } catch {
+        // Ignore if storage completely full
+      }
+    }
+  } catch {
+    // Ignore mirror failures silently
+  }
+}
+
+function readLocalMirror(): {
+  medications: Medication[];
+  medLogs: MedLog[];
+  bpRecords: BloodPressureRecord[];
+  settings?: AppSettings;
+} | null {
+  try {
+    const raw = localStorage.getItem(MIRROR_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      Array.isArray(parsed.medications) &&
+      Array.isArray(parsed.medLogs) &&
+      Array.isArray(parsed.bpRecords)
+    ) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'normal',
@@ -185,6 +288,7 @@ export async function getSettings(): Promise<AppSettings> {
 
 export async function saveSettings(settings: AppSettings): Promise<void> {
   await putInStore(STORE_META, { key: 'settings', value: settings });
+  void syncLocalMirror();
 }
 
 export async function getAllMedications(): Promise<Medication[]> {
@@ -194,10 +298,12 @@ export async function getAllMedications(): Promise<Medication[]> {
 
 export async function saveMedication(med: Medication): Promise<void> {
   await putInStore(STORE_MEDS, med);
+  void syncLocalMirror();
 }
 
 export async function deleteMedication(id: string): Promise<void> {
   await deleteFromStore(STORE_MEDS, id);
+  void syncLocalMirror();
 }
 
 export async function getAllMedLogs(): Promise<MedLog[]> {
@@ -206,10 +312,12 @@ export async function getAllMedLogs(): Promise<MedLog[]> {
 
 export async function saveMedLog(log: MedLog): Promise<void> {
   await putInStore(STORE_LOGS, log);
+  void syncLocalMirror();
 }
 
 export async function deleteMedLog(id: string): Promise<void> {
   await deleteFromStore(STORE_LOGS, id);
+  void syncLocalMirror();
 }
 
 export async function getAllBPRecords(): Promise<BloodPressureRecord[]> {
@@ -218,10 +326,12 @@ export async function getAllBPRecords(): Promise<BloodPressureRecord[]> {
 
 export async function saveBPRecord(record: BloodPressureRecord): Promise<void> {
   await putInStore(STORE_BP, record);
+  void syncLocalMirror();
 }
 
 export async function deleteBPRecord(id: string): Promise<void> {
   await deleteFromStore(STORE_BP, id);
+  void syncLocalMirror();
 }
 
 export async function loadAllData(): Promise<{
@@ -230,12 +340,34 @@ export async function loadAllData(): Promise<{
   bpRecords: BloodPressureRecord[];
   settings: AppSettings;
 }> {
-  const [settings, medications, rawLogs, bpRecords] = await Promise.all([
+  void requestPersistentStorage();
+
+  let [settings, medications, rawLogs, bpRecords] = await Promise.all([
     getSettings(),
     getAllMedications(),
     getAllMedLogs(),
     getAllBPRecords(),
   ]);
+
+  // 雙重保險自動復原：若 IndexedDB 意外空白但 localStorage 鏡像有資料，自動還原！
+  if (medications.length === 0 && rawLogs.length === 0 && bpRecords.length === 0) {
+    const mirror = readLocalMirror();
+    if (
+      mirror &&
+      (mirror.medications.length > 0 || mirror.medLogs.length > 0 || mirror.bpRecords.length > 0)
+    ) {
+      medications = mirror.medications.map((m) => normalizeMedication(m));
+      rawLogs = mirror.medLogs;
+      bpRecords = mirror.bpRecords;
+      if (mirror.settings) {
+        settings = { ...DEFAULT_SETTINGS, ...mirror.settings };
+      }
+      for (const m of medications) await putInStore(STORE_MEDS, m);
+      for (const l of rawLogs) await putInStore(STORE_LOGS, l);
+      for (const b of bpRecords) await putInStore(STORE_BP, b);
+      await putInStore(STORE_META, { key: 'settings', value: settings });
+    }
+  }
 
   const medMap = new Map(medications.map((m) => [m.id, m]));
   const medLogs = rawLogs.map((l) => normalizeMedLog(l, medMap));
@@ -247,6 +379,11 @@ export async function clearAllData(): Promise<void> {
   await clearStore(STORE_MEDS);
   await clearStore(STORE_LOGS);
   await clearStore(STORE_BP);
+  try {
+    localStorage.removeItem(MIRROR_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
   const current = await getSettings();
   await saveSettings({ ...current, seeded: true });
 }
