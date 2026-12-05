@@ -32,10 +32,10 @@ import {
 } from './db/storage';
 import {
   generateId,
+  getCurrentTimeHHMM,
   getEffectiveDoseSchedule,
   getMedicationStockInfo,
   playReminderChime,
-  shiftDateKey,
   toLocalDateKey,
 } from './utils/healthHelpers';
 import { DoseTarget, TodayTab } from './components/TodayTab';
@@ -126,8 +126,7 @@ export default function App() {
       const remindExact = settings.remindAtExactTime ?? true;
 
       const todayLogs = medLogs.filter((l) => l.date === today);
-      const prevDayKey = shiftDateKey(today, -1);
-      const prevDayLogs = medLogs.filter((l) => l.date === prevDayKey);
+      const priorLogs = medLogs.filter((l) => l.date < today);
       const advanceDue: Array<{ med: Medication; targetTime: string }> = [];
       const exactDue: Array<{ med: Medication; targetTime: string }> = [];
 
@@ -141,7 +140,7 @@ export default function App() {
           todayLogs,
           today,
           stockInfo,
-          prevDayLogs
+          priorLogs
         );
         for (const slot of effectiveSchedule) {
           if (slot.log || slot.isNextDay) continue;
@@ -226,7 +225,7 @@ export default function App() {
         ? `${dateKey}T${customTimeHHMM}:00`
         : dateKey === toLocalDateKey()
           ? new Date().toISOString()
-          : `${dateKey}T${scheduledTime || '08:00'}:00`;
+          : `${dateKey}T${getCurrentTimeHHMM()}:00`;
       const newLog: MedLog = {
         id: existing?.id ?? generateId('log'),
         medicationId: medId,
@@ -246,7 +245,7 @@ export default function App() {
       const takenAt =
         dateKey === toLocalDateKey()
           ? new Date().toISOString()
-          : `${dateKey}T${d.scheduledTime || '08:00'}:00`;
+          : `${dateKey}T${getCurrentTimeHHMM()}:00`;
       const log: MedLog = {
         id: generateId('log'),
         medicationId: d.medicationId,

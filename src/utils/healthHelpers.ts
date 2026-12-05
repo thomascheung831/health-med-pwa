@@ -187,20 +187,32 @@ export function getEffectiveDoseSchedule(
     }
   }
 
-  // 跨日順延檢查：若前一日最後一次打卡延遲（例如每日 1 次原定 02:54，昨日 03:02 先食），
-  // 今日首次食藥時間會自動順延至前次時間 + 間隔（每日 1 次為 +24 小時 -> 今日 03:02）
+  // 跨日順延檢查：根據該藥物最近一次歷史打卡紀錄（priorLogs）自動推算下一次食藥時間
+  // - 每日 1 次：永遠以最近一次實際打卡時間為準（若遲過原定時間，之後每日自動順延至該時間，每次新打卡都會再更新）
+  // - 每日多次：若前一日最後一次打卡延遲，計算前次時間 + 間隔是否延後至今日更晚時間
   let minNextTimeMin: number | null = null;
-  if (prevDayLogs && prevDayLogs.length > 0) {
-    const prevMedLogs = prevDayLogs
-      .filter((l) => l.medicationId === med.id)
-      .sort((a, b) => new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime());
-    if (prevMedLogs.length > 0) {
-      const lastPrev = prevMedLogs[0];
-      const prevTakenMin = hhmmToMinutes(formatTimeHHMM(lastPrev.takenAt));
-      const carryIntervalMin = baseTimes.length === 1 ? 24 * 60 : intervalMin;
-      const carryOverMin = prevTakenMin + carryIntervalMin - 24 * 60;
-      if (carryOverMin > 0) {
-        minNextTimeMin = carryOverMin;
+  if (prevDayLogs && prevDayLogs.length > 0 && selectedDate) {
+    const priorMedLogs = prevDayLogs
+      .filter((l) => l.medicationId === med.id && l.date < selectedDate)
+      .sort((a, b) => {
+        if (a.date !== b.date) return b.date.localeCompare(a.date);
+        return new Date(b.takenAt).getTime() - new Date(a.takenAt).getTime();
+      });
+
+    if (priorMedLogs.length > 0) {
+      const latestPrior = priorMedLogs[0];
+      const prevTakenMin = hhmmToMinutes(formatTimeHHMM(latestPrior.takenAt));
+      if (baseTimes.length === 1) {
+        // 每日 1 次：跟隨最近一次實際打卡時間順延（如 02:54 -> 03:02 -> 03:07）
+        minNextTimeMin = prevTakenMin;
+      } else {
+        const yesterdayKey = shiftDateKey(selectedDate, -1);
+        if (latestPrior.date === yesterdayKey) {
+          const carryOverMin = prevTakenMin + intervalMin - 24 * 60;
+          if (carryOverMin > 0) {
+            minNextTimeMin = carryOverMin;
+          }
+        }
       }
     }
   }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'health-med-pwa-v16';
+const CACHE_NAME = 'health-med-pwa-v17';
 const APP_SHELL = [
   './',
   './index.html',

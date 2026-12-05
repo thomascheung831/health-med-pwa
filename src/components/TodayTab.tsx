@@ -119,10 +119,10 @@ export function TodayTab({
     [medLogs, selectedDate]
   );
 
-  const logsForPrevDate = useMemo(() => {
-    const prevKey = shiftDateKey(selectedDate, -1);
-    return medLogs.filter((l) => l.date === prevKey);
-  }, [medLogs, selectedDate]);
+  const logsBeforeSelectedDate = useMemo(
+    () => medLogs.filter((l) => l.date < selectedDate),
+    [medLogs, selectedDate]
+  );
 
   // Stock info map for all active meds
   const stockMap = useMemo(() => {
@@ -152,7 +152,7 @@ export function TodayTab({
           logsForSelectedDate,
           selectedDate,
           stock,
-          logsForPrevDate
+          logsBeforeSelectedDate
         );
         const takenCount = doses.filter((d) => Boolean(d.log)).length;
         const nextUntaken = doses.find((d) => !d.log) ?? null;
@@ -169,7 +169,7 @@ export function TodayTab({
         };
       })
       .filter((m) => m.doses.length > 0);
-  }, [activeMeds, logsForSelectedDate, logsForPrevDate, selectedDate, stockMap]);
+  }, [activeMeds, logsForSelectedDate, logsBeforeSelectedDate, selectedDate, stockMap]);
 
   // Chronological time groups (grouped by effectiveTime + isNextDay)
   const timeGroups = useMemo(() => {
