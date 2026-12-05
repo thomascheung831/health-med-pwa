@@ -136,6 +136,8 @@ export async function exportBloodPressurePDF(params: {
       : null;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
+  const maxDia = sortedBP.length ? Math.max(...sortedBP.map((r) => r.diastolic)) : 0;
+  const minDia = sortedBP.length ? Math.min(...sortedBP.map((r) => r.diastolic)) : 0;
 
   // High-res A4 canvas (1240 x 1754 px ≈ 150 DPI)
   const W = 1240;
@@ -203,13 +205,13 @@ export async function exportBloodPressurePDF(params: {
 
   y = 210;
 
-  // Summary KPI Boxes (3 columns)
-  const boxGap = 24;
-  const boxW = (W - PAD * 2 - boxGap * 2) / 3;
+  // Summary KPI Boxes (4 columns)
+  const boxGap = 18;
+  const boxW = (W - PAD * 2 - boxGap * 3) / 4;
   const boxH = 128;
   const kpis = [
     {
-      label: '平均上壓 / 下壓 (SYS/DIA)',
+      label: '平均血壓 (SYS/DIA)',
       value: sortedBP.length ? `${avgSys} / ${avgDia}` : '--',
       sub: 'mmHg',
       accent: '#0F172A',
@@ -223,6 +225,12 @@ export async function exportBloodPressurePDF(params: {
     {
       label: '上壓範圍 (SYS)',
       value: sortedBP.length ? `${minSys} – ${maxSys}` : '--',
+      sub: 'mmHg',
+      accent: '#475569',
+    },
+    {
+      label: '下壓範圍 (DIA)',
+      value: sortedBP.length ? `${minDia} – ${maxDia}` : '--',
       sub: `共 ${sortedBP.length} 次量度`,
       accent: '#475569',
     },
@@ -239,16 +247,16 @@ export async function exportBloodPressurePDF(params: {
     ctx.stroke();
 
     ctx.fillStyle = '#475569';
-    ctx.font = `700 21px ${FONT}`;
-    ctx.fillText(k.label, bx + 20, y + 36);
+    ctx.font = `700 18px ${FONT}`;
+    ctx.fillText(k.label, bx + 16, y + 36);
 
     ctx.fillStyle = '#0F172A';
-    ctx.font = `800 38px ${FONT}`;
-    ctx.fillText(k.value, bx + 20, y + 86);
+    ctx.font = `800 34px ${FONT}`;
+    ctx.fillText(k.value, bx + 16, y + 84);
 
     ctx.fillStyle = k.accent;
-    ctx.font = `700 20px ${FONT}`;
-    ctx.fillText(k.sub, bx + 20, y + 114);
+    ctx.font = `700 18px ${FONT}`;
+    ctx.fillText(k.sub, bx + 16, y + 112);
   });
 
   y += boxH + 40;

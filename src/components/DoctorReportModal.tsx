@@ -40,6 +40,8 @@ export function DoctorReportModal({
       : null;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
+  const maxDia = sortedBP.length ? Math.max(...sortedBP.map((r) => r.diastolic)) : 0;
+  const minDia = sortedBP.length ? Math.min(...sortedBP.map((r) => r.diastolic)) : 0;
 
   return (
     <div
@@ -113,7 +115,7 @@ export function DoctorReportModal({
           </div>
 
           {/* Summary KPI Grid */}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
               <p className="text-xs font-semibold text-slate-500">平均血壓 (SYS/DIA)</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
@@ -132,6 +134,13 @@ export function DoctorReportModal({
               <p className="text-xs font-semibold text-slate-500">上壓範圍 (SYS)</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
                 {sortedBP.length ? `${minSys}–${maxSys}` : '--'}
+              </p>
+              <p className="text-xs text-slate-500">mmHg</p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
+              <p className="text-xs font-semibold text-slate-500">下壓範圍 (DIA)</p>
+              <p className="text-xl font-extrabold text-slate-900 mt-1">
+                {sortedBP.length ? `${minDia}–${maxDia}` : '--'}
               </p>
               <p className="text-xs text-slate-500">共 {sortedBP.length} 次量度</p>
             </div>
