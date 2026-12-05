@@ -19,61 +19,63 @@ interface BPEntryModalProps {
 
 export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalProps) {
   const [systolic, setSystolic] = useState<string>(
-    initialRecord ? String(initialRecord.systolic) : '125'
+    initialRecord ? String(initialRecord.systolic) : ''
   );
   const [diastolic, setDiastolic] = useState<string>(
-    initialRecord ? String(initialRecord.diastolic) : '78'
+    initialRecord ? String(initialRecord.diastolic) : ''
   );
   const [pulse, setPulse] = useState<string>(
-    initialRecord ? String(initialRecord.pulse) : '70'
+    initialRecord && initialRecord.pulse > 0 ? String(initialRecord.pulse) : ''
   );
   const [measuredAt, setMeasuredAt] = useState<string>(
     initialRecord
       ? toDateTimeLocalInput(new Date(initialRecord.measuredAt))
       : toDateTimeLocalInput(new Date())
   );
-  const [arm, setArm] = useState<'left' | 'right'>(initialRecord?.arm ?? 'left');
   const [note, setNote] = useState<string>(initialRecord?.note ?? '');
   const [error, setError] = useState<string>('');
-
-  const sysNum = Number(systolic);
-  const diaNum = Number(diastolic);
-  const pulseNum = Number(pulse);
 
   const adjustVal = (
     current: string,
     setter: (v: string) => void,
     delta: number,
     min: number,
-    max: number
+    max: number,
+    fallbackStart: number
   ) => {
-    const n = Number(current) || min;
-    const next = Math.min(max, Math.max(min, n + delta));
+    const parsed = current.trim() === '' ? NaN : Number(current);
+    const base = Number.isNaN(parsed) ? fallbackStart : parsed;
+    const next = Math.min(max, Math.max(min, base + delta));
     setter(String(next));
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const sysNum = Number(systolic);
+    const diaNum = Number(diastolic);
+    const pulseTrimmed = pulse.trim();
+    const pulseNum = pulseTrimmed === '' ? 0 : Number(pulseTrimmed);
+
     if (!sysNum || sysNum < 50 || sysNum > 260) {
-      setError('請輸入有效嘅上壓數值（50 – 260）');
+      setError('請輸入有效嘅上壓（SYS）數值（50 – 260）');
       return;
     }
     if (!diaNum || diaNum < 30 || diaNum > 180) {
-      setError('請輸入有效嘅下壓數值（30 – 180）');
+      setError('請輸入有效嘅下壓（DIA）數值（30 – 180）');
       return;
     }
-    if (!pulseNum || pulseNum < 30 || pulseNum > 220) {
-      setError('請輸入有效嘅脈搏數值（30 – 220）');
+    if (pulseNum !== 0 && (Number.isNaN(pulseNum) || pulseNum < 30 || pulseNum > 220)) {
+      setError('請輸入有效嘅脈搏（PULSE）數值（30 – 220），如無數據請留空或填 0');
       return;
     }
+
     setError('');
     const record: BloodPressureRecord = {
       id: initialRecord?.id ?? generateId('bp'),
       systolic: Math.round(sysNum),
       diastolic: Math.round(diaNum),
-      pulse: Math.round(pulseNum),
+      pulse: pulseNum > 0 ? Math.round(pulseNum) : 0,
       measuredAt: new Date(measuredAt).toISOString(),
-      arm,
       note: note.trim() || undefined,
     };
     onSave(record);
@@ -106,15 +108,15 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          {/* Systolic (上壓) */}
+          {/* Systolic (上壓 SYS) */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">
-              上壓（收縮壓）<span className="text-sm font-normal text-slate-500 ml-1">mmHg</span>
+              上壓（收縮壓 SYS）<span className="text-sm font-normal text-slate-500 ml-1">mmHg</span>
             </label>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => adjustVal(systolic, setSystolic, -5, 50, 260)}
+                onClick={() => adjustVal(systolic, setSystolic, -5, 50, 260, 120)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="上壓減 5"
               >
@@ -126,12 +128,12 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
                 value={systolic}
                 onChange={(e) => setSystolic(e.target.value)}
                 className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-center text-2xl font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
-                placeholder="120"
+                placeholder="請輸入上壓"
                 required
               />
               <button
                 type="button"
-                onClick={() => adjustVal(systolic, setSystolic, 5, 50, 260)}
+                onClick={() => adjustVal(systolic, setSystolic, 5, 50, 260, 120)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="上壓加 5"
               >
@@ -140,15 +142,15 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
             </div>
           </div>
 
-          {/* Diastolic (下壓) */}
+          {/* Diastolic (下壓 DIA) */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">
-              下壓（舒張壓）<span className="text-sm font-normal text-slate-500 ml-1">mmHg</span>
+              下壓（舒張壓 DIA）<span className="text-sm font-normal text-slate-500 ml-1">mmHg</span>
             </label>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => adjustVal(diastolic, setDiastolic, -5, 30, 180)}
+                onClick={() => adjustVal(diastolic, setDiastolic, -5, 30, 180, 80)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="下壓減 5"
               >
@@ -160,12 +162,12 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
                 value={diastolic}
                 onChange={(e) => setDiastolic(e.target.value)}
                 className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-center text-2xl font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
-                placeholder="80"
+                placeholder="請輸入下壓"
                 required
               />
               <button
                 type="button"
-                onClick={() => adjustVal(diastolic, setDiastolic, 5, 30, 180)}
+                onClick={() => adjustVal(diastolic, setDiastolic, 5, 30, 180, 80)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="下壓加 5"
               >
@@ -174,15 +176,16 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
             </div>
           </div>
 
-          {/* Pulse (脈搏) */}
+          {/* Pulse (脈搏 PULSE - Optional) */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">
-              脈搏（心率）<span className="text-sm font-normal text-slate-500 ml-1">次 / 分鐘</span>
+              脈搏（心率 PULSE）
+              <span className="text-sm font-normal text-slate-500 ml-1">次 / 分鐘（選填）</span>
             </label>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => adjustVal(pulse, setPulse, -2, 30, 220)}
+                onClick={() => adjustVal(pulse, setPulse, -2, 0, 220, 70)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="脈搏減 2"
               >
@@ -194,12 +197,11 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
                 value={pulse}
                 onChange={(e) => setPulse(e.target.value)}
                 className="h-14 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-center text-2xl font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
-                placeholder="70"
-                required
+                placeholder="選填（無數據可留空）"
               />
               <button
                 type="button"
-                onClick={() => adjustVal(pulse, setPulse, 2, 30, 220)}
+                onClick={() => adjustVal(pulse, setPulse, 2, 0, 220, 70)}
                 className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-100 font-bold text-slate-800 active:bg-slate-200"
                 aria-label="脈搏加 2"
               >
@@ -208,45 +210,16 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
             </div>
           </div>
 
-          {/* Date/Time & Arm */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className="block font-bold text-slate-800 mb-1.5">量度時間</label>
-              <input
-                type="datetime-local"
-                value={measuredAt}
-                onChange={(e) => setMeasuredAt(e.target.value)}
-                className="h-13 w-full rounded-2xl border-2 border-slate-300 bg-white px-3 text-base font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
-                required
-              />
-            </div>
-            <div>
-              <label className="block font-bold text-slate-800 mb-1.5">量度手臂</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setArm('left')}
-                  className={`h-13 rounded-2xl border-2 font-bold transition ${
-                    arm === 'left'
-                      ? 'border-teal-600 bg-teal-50 text-teal-900'
-                      : 'border-slate-300 bg-white text-slate-600'
-                  }`}
-                >
-                  左手
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setArm('right')}
-                  className={`h-13 rounded-2xl border-2 font-bold transition ${
-                    arm === 'right'
-                      ? 'border-teal-600 bg-teal-50 text-teal-900'
-                      : 'border-slate-300 bg-white text-slate-600'
-                  }`}
-                >
-                  右手
-                </button>
-              </div>
-            </div>
+          {/* Date/Time */}
+          <div>
+            <label className="block font-bold text-slate-800 mb-1.5">量度時間</label>
+            <input
+              type="datetime-local"
+              value={measuredAt}
+              onChange={(e) => setMeasuredAt(e.target.value)}
+              className="h-13 w-full rounded-2xl border-2 border-slate-300 bg-white px-3 text-base font-medium text-slate-900 focus:border-teal-600 focus:outline-none"
+              required
+            />
           </div>
 
           {/* Note */}

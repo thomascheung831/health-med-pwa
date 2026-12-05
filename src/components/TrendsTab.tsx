@@ -10,6 +10,7 @@ import {
 import { AppSettings, BloodPressureRecord, MedLog, Medication } from '../types/health';
 import {
   formatDateTimeHK,
+  formatFullDateHK,
   formatShortDate,
   shiftDateKey,
   toLocalDateKey,
@@ -44,9 +45,6 @@ export function TrendsTab({
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const daysCount = period === 'day' ? 7 : period === 'week' ? 30 : 90;
-  const periodLabel =
-    period === 'day' ? '近 7 日（按日）' : period === 'week' ? '近 30 日（按週）' : '近 90 日（按月）';
-
   const todayKey = toLocalDateKey();
   const startDateKey = shiftDateKey(todayKey, -(daysCount - 1));
 
@@ -58,25 +56,34 @@ export function TrendsTab({
       .sort((a, b) => new Date(a.measuredAt).getTime() - new Date(b.measuredAt).getTime());
   }, [bpRecords, startDateKey]);
 
+  const endDateKey = useMemo(() => {
+    if (filteredBP.length === 0) return todayKey;
+    const latestRecDate = toLocalDateKey(
+      new Date(filteredBP[filteredBP.length - 1].measuredAt)
+    );
+    return latestRecDate > todayKey ? latestRecDate : todayKey;
+  }, [filteredBP, todayKey]);
+
+  const periodLabel = `${formatFullDateHK(startDateKey)} 至 ${formatFullDateHK(endDateKey)}`;
+
   const reversedBP = useMemo(() => [...filteredBP].reverse(), [filteredBP]);
 
   // Stats
   const stats = useMemo(() => {
     if (filteredBP.length === 0) {
-      return { avgSys: 0, avgDia: 0, avgPulse: 0 };
+      return { avgSys: 0, avgDia: 0, avgPulse: null as number | null };
     }
-    const sum = filteredBP.reduce(
-      (acc, r) => ({
-        sys: acc.sys + r.systolic,
-        dia: acc.dia + r.diastolic,
-        pulse: acc.pulse + r.pulse,
-      }),
-      { sys: 0, dia: 0, pulse: 0 }
-    );
+    const sysSum = filteredBP.reduce((acc, r) => acc + r.systolic, 0);
+    const diaSum = filteredBP.reduce((acc, r) => acc + r.diastolic, 0);
+    const validPulses = filteredBP.filter((r) => r.pulse && r.pulse > 0);
+    const avgPulse =
+      validPulses.length > 0
+        ? Math.round(validPulses.reduce((acc, r) => acc + r.pulse, 0) / validPulses.length)
+        : null;
     return {
-      avgSys: Math.round(sum.sys / filteredBP.length),
-      avgDia: Math.round(sum.dia / filteredBP.length),
-      avgPulse: Math.round(sum.pulse / filteredBP.length),
+      avgSys: Math.round(sysSum / filteredBP.length),
+      avgDia: Math.round(diaSum / filteredBP.length),
+      avgPulse,
     };
   }, [filteredBP]);
 
@@ -193,16 +200,16 @@ export function TrendsTab({
       {/* Summary Stats */}
       <div className="grid grid-cols-2 gap-3">
         <div className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200 text-center">
-          <p className="text-xs font-bold text-slate-500">平均上 / 下壓</p>
+          <p className="text-xs font-bold text-slate-500">平均上 / 下壓 (SYS/DIA)</p>
           <p className="mt-1 text-2xl font-extrabold text-slate-900">
             {filteredBP.length ? `${stats.avgSys}/${stats.avgDia}` : '--'}
           </p>
           <p className="text-xs text-slate-400">mmHg</p>
         </div>
         <div className="rounded-2xl bg-white p-4 shadow-sm border border-slate-200 text-center">
-          <p className="text-xs font-bold text-slate-500">平均脈搏</p>
+          <p className="text-xs font-bold text-slate-500">平均脈搏 (PULSE)</p>
           <p className="mt-1 text-2xl font-extrabold text-slate-900">
-            {filteredBP.length ? stats.avgPulse : '--'}
+            {filteredBP.length ? (stats.avgPulse !== null ? stats.avgPulse : 'N/A') : '--'}
           </p>
           <p className="text-xs text-slate-400">次 / 分</p>
         </div>
@@ -241,9 +248,11 @@ export function TrendsTab({
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="font-extrabold text-slate-900">
-                    上壓 {inspectedRecord.systolic} / 下壓 {inspectedRecord.diastolic}
+                    上壓(SYS) {inspectedRecord.systolic} / 下壓(DIA) {inspectedRecord.diastolic}
                   </span>
-                  <span className="text-slate-600 font-semibold">脈搏 {inspectedRecord.pulse}</span>
+                  <span className="text-slate-600 font-semibold">
+                    脈搏(PULSE) {inspectedRecord.pulse > 0 ? inspectedRecord.pulse : 'N/A'}
+                  </span>
                 </div>
               </div>
             )}
@@ -385,25 +394,22 @@ export function TrendsTab({
                     <span className="text-sm font-bold text-slate-600">
                       {formatDateTimeHK(r.measuredAt)}
                     </span>
-                    {r.arm && (
-                      <span className="text-xs font-semibold text-slate-500">
-                        · {r.arm === 'left' ? '左手' : '右手'}
-                      </span>
-                    )}
                   </div>
 
                   <div className="mt-2 flex items-baseline gap-4">
                     <div>
-                      <span className="text-xs text-slate-500 block">上壓 / 下壓</span>
+                      <span className="text-xs text-slate-500 block">上壓 / 下壓 (SYS/DIA)</span>
                       <span className="text-2xl font-extrabold text-slate-900">
                         {r.systolic} / {r.diastolic}
                       </span>
                       <span className="text-xs text-slate-500 ml-1">mmHg</span>
                     </div>
                     <div>
-                      <span className="text-xs text-slate-500 block">脈搏</span>
-                      <span className="text-xl font-bold text-slate-800">{r.pulse}</span>
-                      <span className="text-xs text-slate-500 ml-1">次/分</span>
+                      <span className="text-xs text-slate-500 block">脈搏 (PULSE)</span>
+                      <span className="text-xl font-bold text-slate-800">
+                        {r.pulse > 0 ? r.pulse : 'N/A'}
+                      </span>
+                      {r.pulse > 0 && <span className="text-xs text-slate-500 ml-1">次/分</span>}
                     </div>
                   </div>
 

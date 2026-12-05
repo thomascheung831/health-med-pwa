@@ -2,8 +2,8 @@ import { useState } from 'react';
 import { Printer, Share2, X } from 'lucide-react';
 import { AppSettings, BloodPressureRecord } from '../types/health';
 import {
-  formatDateHK,
   formatDateTimeHK,
+  formatFullDateHK,
   toLocalDateKey,
 } from '../utils/healthHelpers';
 import { exportBloodPressurePDF } from '../utils/pdfExporter';
@@ -33,9 +33,11 @@ export function DoctorReportModal({
   const avgDia = sortedBP.length
     ? Math.round(sortedBP.reduce((s, r) => s + r.diastolic, 0) / sortedBP.length)
     : 0;
-  const avgPulse = sortedBP.length
-    ? Math.round(sortedBP.reduce((s, r) => s + r.pulse, 0) / sortedBP.length)
-    : 0;
+  const validPulses = sortedBP.filter((r) => r.pulse && r.pulse > 0);
+  const avgPulse =
+    validPulses.length > 0
+      ? Math.round(validPulses.reduce((s, r) => s + r.pulse, 0) / validPulses.length)
+      : null;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
 
@@ -96,7 +98,7 @@ export function DoctorReportModal({
           <div className="border-b-2 border-teal-700 pb-4 flex flex-wrap items-end justify-between gap-2">
             <div>
               <p className="text-xs font-bold uppercase tracking-wider text-teal-700">
-                安心健康簿 · 血壓數據報告
+                食藥與血壓紀錄
               </p>
               <h1 className="text-2xl font-extrabold text-slate-900 mt-0.5">
                 {settings.userName ? `${settings.userName} 嘅血壓數據` : '個人血壓數據摘要'}
@@ -104,30 +106,30 @@ export function DoctorReportModal({
             </div>
             <div className="text-sm text-slate-600 text-right">
               <p>
-                統計時段：<span className="font-bold text-slate-900">{rangeLabel}</span>
+                時段：<span className="font-bold text-slate-900">{rangeLabel}</span>
               </p>
-              <p>報告日期：{formatDateHK(toLocalDateKey())}</p>
+              <p>匯出日期：{formatFullDateHK(toLocalDateKey())}</p>
             </div>
           </div>
 
           {/* Summary KPI Grid */}
           <div className="grid grid-cols-3 gap-3">
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-500">平均血壓</p>
+              <p className="text-xs font-semibold text-slate-500">平均血壓 (SYS/DIA)</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
                 {sortedBP.length ? `${avgSys}/${avgDia}` : '--'}
               </p>
               <p className="text-xs text-slate-500">mmHg</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-500">平均脈搏</p>
+              <p className="text-xs font-semibold text-slate-500">平均脈搏 (PULSE)</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
-                {sortedBP.length ? avgPulse : '--'}
+                {sortedBP.length ? (avgPulse !== null ? avgPulse : 'N/A') : '--'}
               </p>
               <p className="text-xs text-slate-500">次 / 分鐘</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-500">上壓範圍</p>
+              <p className="text-xs font-semibold text-slate-500">上壓範圍 (SYS)</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
                 {sortedBP.length ? `${minSys}–${maxSys}` : '--'}
               </p>
@@ -148,28 +150,26 @@ export function DoctorReportModal({
                   <thead className="bg-slate-100 text-slate-700">
                     <tr>
                       <th className="px-3 py-2.5 font-bold">日期時間</th>
-                      <th className="px-3 py-2.5 font-bold">上壓 / 下壓</th>
-                      <th className="px-3 py-2.5 font-bold">脈搏</th>
-                      <th className="px-3 py-2.5 font-bold">手臂 / 備註</th>
+                      <th className="px-3 py-2.5 font-bold">上壓 / 下壓 (SYS/DIA)</th>
+                      <th className="px-3 py-2.5 font-bold">脈搏 (PULSE)</th>
+                      <th className="px-3 py-2.5 font-bold">備註</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {sortedBP.slice(0, 40).map((r) => {
-                      const armLabel = r.arm === 'left' ? '左手' : r.arm === 'right' ? '右手' : '';
-                      const noteDisplay = [armLabel, r.note || ''].filter(Boolean).join(' · ');
-                      return (
-                        <tr key={r.id} className="bg-white">
-                          <td className="px-3 py-2 whitespace-nowrap font-medium">
-                            {formatDateTimeHK(r.measuredAt)}
-                          </td>
-                          <td className="px-3 py-2 font-extrabold whitespace-nowrap">
-                            {r.systolic} / {r.diastolic} mmHg
-                          </td>
-                          <td className="px-3 py-2 whitespace-nowrap">{r.pulse} 次/分</td>
-                          <td className="px-3 py-2 text-slate-600">{noteDisplay || '—'}</td>
-                        </tr>
-                      );
-                    })}
+                    {sortedBP.slice(0, 40).map((r) => (
+                      <tr key={r.id} className="bg-white">
+                        <td className="px-3 py-2 whitespace-nowrap font-medium">
+                          {formatDateTimeHK(r.measuredAt)}
+                        </td>
+                        <td className="px-3 py-2 font-extrabold whitespace-nowrap">
+                          {r.systolic} / {r.diastolic} mmHg
+                        </td>
+                        <td className="px-3 py-2 whitespace-nowrap">
+                          {r.pulse > 0 ? `${r.pulse} 次/分` : 'N/A'}
+                        </td>
+                        <td className="px-3 py-2 text-slate-600">{r.note || '—'}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

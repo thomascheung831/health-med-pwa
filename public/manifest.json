@@ -1,6 +1,6 @@
 {
-  "name": "安心健康簿 — 健康與用藥紀錄",
-  "short_name": "安心健康簿",
+  "name": "食藥與血壓紀錄",
+  "short_name": "食藥與血壓紀錄",
   "description": "專為長輩及家庭成員設計的離線食藥打卡與血壓紀錄簿",
   "lang": "zh-HK",
   "start_url": "./",

@@ -1,7 +1,7 @@
 import { AppSettings, BloodPressureRecord } from '../types/health';
 import {
-  formatDateHK,
   formatDateTimeHK,
+  formatFullDateHK,
   toLocalDateKey,
 } from './healthHelpers';
 
@@ -129,9 +129,11 @@ export async function exportBloodPressurePDF(params: {
   const avgDia = sortedBP.length
     ? Math.round(sortedBP.reduce((s, r) => s + r.diastolic, 0) / sortedBP.length)
     : 0;
-  const avgPulse = sortedBP.length
-    ? Math.round(sortedBP.reduce((s, r) => s + r.pulse, 0) / sortedBP.length)
-    : 0;
+  const validPulses = sortedBP.filter((r) => r.pulse && r.pulse > 0);
+  const avgPulse =
+    validPulses.length > 0
+      ? Math.round(validPulses.reduce((s, r) => s + r.pulse, 0) / validPulses.length)
+      : null;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
 
@@ -161,7 +163,7 @@ export async function exportBloodPressurePDF(params: {
     ctx.fillStyle = '#64748B';
     ctx.font = `500 20px ${FONT}`;
     ctx.fillText(
-      `安心健康簿 · 血壓數據報告（第 ${pages.length + 1} 頁）`,
+      `食藥與血壓紀錄 · 血壓數據報告（第 ${pages.length + 1} 頁）`,
       PAD,
       H - 42
     );
@@ -187,7 +189,7 @@ export async function exportBloodPressurePDF(params: {
   ctx.fillRect(0, 0, W, 168);
   ctx.fillStyle = '#CCFBF1';
   ctx.font = `700 24px ${FONT}`;
-  ctx.fillText('安心健康簿 · 血壓數據報告', PAD, 58);
+  ctx.fillText('食藥與血壓紀錄', PAD, 58);
 
   ctx.fillStyle = '#FFFFFF';
   ctx.font = `800 42px ${FONT}`;
@@ -196,7 +198,7 @@ export async function exportBloodPressurePDF(params: {
 
   ctx.fillStyle = '#E2E8F0';
   ctx.font = `600 22px ${FONT}`;
-  const metaRight = `時段：${rangeLabel}   |   報告日期：${formatDateHK(toLocalDateKey())}`;
+  const metaRight = `時段：${rangeLabel}   |   匯出日期：${formatFullDateHK(toLocalDateKey())}`;
   ctx.fillText(metaRight, PAD, 152);
 
   y = 210;
@@ -207,19 +209,19 @@ export async function exportBloodPressurePDF(params: {
   const boxH = 128;
   const kpis = [
     {
-      label: '平均上壓 / 下壓',
+      label: '平均上壓 / 下壓 (SYS/DIA)',
       value: sortedBP.length ? `${avgSys} / ${avgDia}` : '--',
       sub: 'mmHg',
       accent: '#0F172A',
     },
     {
-      label: '平均脈搏',
-      value: sortedBP.length ? `${avgPulse}` : '--',
+      label: '平均脈搏 (PULSE)',
+      value: sortedBP.length ? (avgPulse !== null ? `${avgPulse}` : 'N/A') : '--',
       sub: '次 / 分鐘',
       accent: '#0F172A',
     },
     {
-      label: '上壓範圍',
+      label: '上壓範圍 (SYS)',
       value: sortedBP.length ? `${minSys} – ${maxSys}` : '--',
       sub: `共 ${sortedBP.length} 次量度`,
       accent: '#475569',
@@ -270,11 +272,11 @@ export async function exportBloodPressurePDF(params: {
     ctx.fillStyle = '#F1F5F9';
     ctx.fillRect(PAD, y, W - PAD * 2, 48);
     ctx.fillStyle = '#334155';
-    ctx.font = `800 21px ${FONT}`;
+    ctx.font = `800 20px ${FONT}`;
     ctx.fillText('日期時間', PAD + 14, y + 32);
-    ctx.fillText('上壓 / 下壓', PAD + 280, y + 32);
-    ctx.fillText('脈搏', PAD + 520, y + 32);
-    ctx.fillText('手臂 / 備註', PAD + 660, y + 32);
+    ctx.fillText('上壓 / 下壓 (SYS/DIA)', PAD + 250, y + 32);
+    ctx.fillText('脈搏 (PULSE)', PAD + 530, y + 32);
+    ctx.fillText('備註', PAD + 710, y + 32);
     y += 48;
   };
 
@@ -313,18 +315,14 @@ export async function exportBloodPressurePDF(params: {
       ctx.fillText(formatDateTimeHK(r.measuredAt), PAD + 14, y + 31);
 
       ctx.font = `800 23px ${FONT}`;
-      ctx.fillText(`${r.systolic} / ${r.diastolic} mmHg`, PAD + 280, y + 31);
+      ctx.fillText(`${r.systolic} / ${r.diastolic} mmHg`, PAD + 250, y + 31);
 
       ctx.font = `600 21px ${FONT}`;
-      ctx.fillText(`${r.pulse} 次/分`, PAD + 520, y + 31);
+      ctx.fillText(r.pulse > 0 ? `${r.pulse} 次/分` : 'N/A', PAD + 530, y + 31);
 
       ctx.fillStyle = '#475569';
       ctx.font = `500 20px ${FONT}`;
-      const noteText = [r.arm === 'left' ? '左手' : r.arm === 'right' ? '右手' : '', r.note || '']
-        .filter(Boolean)
-        .join(' · ')
-        .slice(0, 22);
-      ctx.fillText(noteText || '—', PAD + 660, y + 31);
+      ctx.fillText((r.note || '').slice(0, 20) || '—', PAD + 710, y + 31);
 
       y += 48;
     }
@@ -334,7 +332,7 @@ export async function exportBloodPressurePDF(params: {
 
   const pdfBytes = buildPdfFromJpegPages(pages);
   const blob = new Blob([pdfBytes.buffer as ArrayBuffer], { type: 'application/pdf' });
-  const fileName = `安心健康簿_血壓數據_${toLocalDateKey()}.pdf`;
+  const fileName = `食藥與血壓紀錄_血壓數據_${toLocalDateKey()}.pdf`;
   const pdfFile = new File([blob], fileName, { type: 'application/pdf' });
 
   // Try native Web Share API with PDF file (opens WhatsApp / Signal / AirDrop on mobile!)
@@ -346,7 +344,7 @@ export async function exportBloodPressurePDF(params: {
   ) {
     try {
       await navigator.share({
-        title: '安心健康簿 — 血壓數據報告',
+        title: '食藥與血壓紀錄 — 血壓數據報告',
         text: `附上 ${rangeLabel} 嘅血壓數據 PDF 報告。`,
         files: [pdfFile],
       });

@@ -446,6 +446,12 @@ export function formatDateHK(dateKey: string): string {
   return `${parts[1]}月${parts[2]}日（${WEEKDAYS_HK[d.getDay()]}）`;
 }
 
+export function formatFullDateHK(dateKey: string): string {
+  const parts = dateKey.split('-').map(Number);
+  if (parts.length !== 3) return dateKey;
+  return `${parts[0]}年${parts[1]}月${parts[2]}日`;
+}
+
 export function formatShortDate(dateKey: string): string {
   const parts = dateKey.split('-').map(Number);
   if (parts.length !== 3) return dateKey;

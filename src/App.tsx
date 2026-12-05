@@ -349,16 +349,18 @@ export default function App() {
       <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-700 text-white font-extrabold shadow-xs">
-              健
-            </div>
+            <img
+              src="./icons/icon-192.png"
+              alt="食藥與血壓紀錄"
+              className="h-10 w-10 rounded-xl shadow-xs shrink-0"
+            />
             <div>
               <h1 className="text-lg font-extrabold leading-tight text-slate-900">
-                安心健康簿
+                食藥與血壓紀錄
               </h1>
-              <p className="text-xs font-semibold text-slate-500">
-                {settings.userName ? `${settings.userName} · ` : ''}食藥與血壓紀錄
-              </p>
+              {settings.userName && (
+                <p className="text-xs font-semibold text-slate-500">{settings.userName}</p>
+              )}
             </div>
           </div>
 
