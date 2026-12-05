@@ -1,5 +1,15 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Clock, Image as ImageIcon, Pill, Trash2, X } from 'lucide-react';
+import {
+  Camera,
+  Clock,
+  Image as ImageIcon,
+  Loader2,
+  Pill,
+  ScanText,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { Medication } from '../types/health';
 import {
   calculateDoseTimes,
@@ -12,9 +22,16 @@ import {
   shiftDateKey,
   toLocalDateKey,
 } from '../utils/healthHelpers';
+import {
+  ParsedLabelResult,
+  scanLabelWithGemini,
+  scanLabelWithLocalOCR,
+} from '../utils/labelScanner';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
+  geminiApiKey?: string;
+  onSaveGeminiApiKey?: (key: string) => void;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
@@ -41,6 +58,8 @@ const INTERVAL_OPTIONS = [
 
 export function MedicationFormModal({
   initialMed,
+  geminiApiKey,
+  onSaveGeminiApiKey,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
@@ -69,6 +88,12 @@ export function MedicationFormModal({
     initialMed?.photoDataUrl
   );
   const [photoLoading, setPhotoLoading] = useState(false);
+  const [scanningEngine, setScanningEngine] = useState<'gemini' | 'ocr' | null>(null);
+  const [ocrProgress, setOcrProgress] = useState<number>(0);
+  const [scanBanner, setScanBanner] = useState<string>('');
+  const [rawOcrText, setRawOcrText] = useState<string>('');
+  const [showKeyPrompt, setShowKeyPrompt] = useState(false);
+  const [inlineApiKey, setInlineApiKey] = useState(geminiApiKey ?? '');
   const [error, setError] = useState('');
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -107,14 +132,104 @@ export function MedicationFormModal({
     if (!file) return;
     setPhotoLoading(true);
     setError('');
+    setScanBanner('');
+    setRawOcrText('');
     try {
-      const compressed = await compressImageFile(file, 480, 0.78);
+      // Keep higher resolution (960px) so pill-bag text remains crisp for OCR & AI reading
+      const compressed = await compressImageFile(file, 960, 0.84);
       setPhotoDataUrl(compressed);
     } catch (err) {
       setError(err instanceof Error ? err.message : '處理相片失敗，請再試一次');
     } finally {
       setPhotoLoading(false);
       e.target.value = '';
+    }
+  };
+
+  const applyParsedResult = (res: ParsedLabelResult) => {
+    const filledFields: string[] = [];
+    if (res.name) {
+      setName(res.name);
+      filledFields.push('藥名');
+    }
+    if (res.dosage) {
+      setDosage(res.dosage);
+      setIsCustomDosage(!DOSAGE_OPTIONS.includes(res.dosage));
+      filledFields.push('劑量');
+    }
+    const nextFreq = res.timesPerDay ?? timesPerDay;
+    const nextInterval = res.intervalHours ?? (res.timesPerDay ? getDefaultIntervalHours(res.timesPerDay) : intervalHours);
+    if (res.timesPerDay || res.intervalHours) {
+      setTimesPerDay(nextFreq);
+      setIntervalHours(nextInterval);
+      setDoseTimes(calculateDoseTimes(firstDoseTime, nextFreq, nextInterval));
+      if (res.timesPerDay) filledFields.push(`每日 ${nextFreq} 次`);
+    }
+    if (res.totalQuantity) {
+      setTotalQuantityStr(String(res.totalQuantity));
+      filledFields.push(`總數 ${res.totalQuantity} 粒`);
+    }
+    if (res.notes) {
+      setNotes(res.notes);
+      filledFields.push('備註');
+    }
+    if (res.rawText) {
+      setRawOcrText(res.rawText);
+    }
+
+    const engineLabel = res.engine === 'gemini' ? 'AI 智能辨識' : '本機 OCR 辨識';
+    if (filledFields.length > 0) {
+      setScanBanner(
+        `${engineLabel}完成（已自動填入：${filledFields.join('、')}）！請務必核對清楚所有數值再按「儲存藥物」。`
+      );
+    } else {
+      setScanBanner(
+        `${engineLabel}未能自動配對到明確食藥指示，請確認相片文字清晰無反光，或手動點選以下欄位。`
+      );
+    }
+  };
+
+  const handleScanGemini = async (overrideKey?: string) => {
+    if (!photoDataUrl) {
+      setError('請先影一張藥袋標籤相片或從相簿揀選。');
+      return;
+    }
+    const keyToUse = (overrideKey ?? geminiApiKey ?? inlineApiKey).trim();
+    if (!keyToUse) {
+      setShowKeyPrompt(true);
+      return;
+    }
+    setShowKeyPrompt(false);
+    setScanningEngine('gemini');
+    setError('');
+    setScanBanner('');
+    try {
+      const result = await scanLabelWithGemini(photoDataUrl, keyToUse);
+      applyParsedResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'AI 辨識失敗，請稍後再試。');
+    } finally {
+      setScanningEngine(null);
+    }
+  };
+
+  const handleScanLocalOCR = async () => {
+    if (!photoDataUrl) {
+      setError('請先影一張藥袋標籤相片或從相簿揀選。');
+      return;
+    }
+    setScanningEngine('ocr');
+    setOcrProgress(5);
+    setError('');
+    setScanBanner('');
+    try {
+      const result = await scanLabelWithLocalOCR(photoDataUrl, setOcrProgress);
+      applyParsedResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '本機 OCR 辨識失敗，請確認網絡（首次需下載語言包）或改用人手輸入。');
+    } finally {
+      setScanningEngine(null);
+      setOcrProgress(0);
     }
   };
 
@@ -255,6 +370,110 @@ export function MedicationFormModal({
                 />
               </div>
             </div>
+
+            {/* Auto-read Medication Label Section (Both Gemini AI & Local OCR) */}
+            {photoDataUrl && (
+              <div className="mt-3 rounded-2xl border-2 border-indigo-200 bg-indigo-50/70 p-3.5 space-y-2.5">
+                <p className="text-sm font-extrabold text-indigo-950">
+                  自動讀取藥袋標籤（自動填入藥名、劑量、次數及總粒數）：
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={scanningEngine !== null}
+                    onClick={() => handleScanGemini()}
+                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-3 text-sm font-bold text-white shadow-xs active:bg-indigo-800 disabled:opacity-60"
+                  >
+                    {scanningEngine === 'gemini' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        AI 辨識中...
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-4 h-4" />
+                        AI 智能讀標籤（最準）
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={scanningEngine !== null}
+                    onClick={handleScanLocalOCR}
+                    className="flex h-12 items-center justify-center gap-1.5 rounded-xl border-2 border-indigo-700 bg-white px-3 text-sm font-bold text-indigo-900 active:bg-indigo-100 disabled:opacity-60"
+                  >
+                    {scanningEngine === 'ocr' ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        本機辨識中 {ocrProgress}%
+                      </>
+                    ) : (
+                      <>
+                        <ScanText className="w-4 h-4" />
+                        本機 OCR（免 Key）
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {/* Inline Gemini API Key Prompt if not yet configured */}
+                {showKeyPrompt && (
+                  <div className="rounded-xl border border-indigo-300 bg-white p-3 space-y-2">
+                    <p className="text-xs font-bold text-slate-800">
+                      首次使用 AI 讀標籤需輸入免費 Gemini API Key（只存於你部手機）：
+                    </p>
+                    <input
+                      type="password"
+                      value={inlineApiKey}
+                      onChange={(e) => setInlineApiKey(e.target.value)}
+                      placeholder="貼上 AIza... 開頭嘅 Gemini API Key"
+                      className="h-11 w-full rounded-xl border-2 border-slate-300 px-3 text-sm text-slate-900 focus:border-indigo-600 focus:outline-none"
+                    />
+                    <div className="flex items-center justify-between gap-2">
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-xs font-bold text-indigo-700 underline"
+                      >
+                        免費申請 Key ↗
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = inlineApiKey.trim();
+                          if (!trimmed) return;
+                          onSaveGeminiApiKey?.(trimmed);
+                          handleScanGemini(trimmed);
+                        }}
+                        className="h-10 rounded-xl bg-indigo-700 px-4 text-xs font-bold text-white"
+                      >
+                        儲存並立即辨識
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {scanBanner && (
+                  <p className="rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-950 leading-relaxed">
+                    {scanBanner}
+                  </p>
+                )}
+
+                {rawOcrText && (
+                  <details className="text-xs text-slate-600">
+                    <summary className="cursor-pointer font-bold text-indigo-800">
+                      查看本機 OCR 讀出嘅原始文字
+                    </summary>
+                    <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap rounded-xl bg-white p-2 border border-slate-200 text-[11px]">
+                      {rawOcrText}
+                    </pre>
+                  </details>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Medication Name */}

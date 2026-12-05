@@ -47,6 +47,8 @@ type MedViewMode = 'byTime' | 'byMed';
 interface TodayTabProps {
   medications: Medication[];
   medLogs: MedLog[];
+  geminiApiKey?: string;
+  onSaveGeminiApiKey: (key: string) => void;
   onToggleMedLog: (
     medId: string,
     doseIndex: number,
@@ -62,6 +64,8 @@ interface TodayTabProps {
 export function TodayTab({
   medications,
   medLogs,
+  geminiApiKey,
+  onSaveGeminiApiKey,
   onToggleMedLog,
   onCheckInTimeGroup,
   onUpdateMedLogTime,
@@ -1145,6 +1149,8 @@ export function TodayTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
+          geminiApiKey={geminiApiKey}
+          onSaveGeminiApiKey={onSaveGeminiApiKey}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

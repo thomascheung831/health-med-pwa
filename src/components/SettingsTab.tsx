@@ -3,11 +3,14 @@ import {
   Bell,
   Clock,
   Download,
+  Eye,
+  EyeOff,
   Pencil,
   Pill,
   Plus,
   RefreshCw,
   Smartphone,
+  Sparkles,
   Trash2,
   Type,
   Upload,
@@ -58,6 +61,7 @@ export function SettingsTab({
 }: SettingsTabProps) {
   const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [showMedForm, setShowMedForm] = useState(false);
+  const [showApiKey, setShowApiKey] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string>('');
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -455,6 +459,50 @@ export function SettingsTab({
         </div>
       </section>
 
+      {/* 3.5 AI Medication Label Scanner Settings */}
+      <section className="rounded-3xl border-2 border-indigo-200 bg-white p-5 shadow-xs space-y-3">
+        <div className="flex items-center gap-2.5">
+          <Sparkles className="w-6 h-6 text-indigo-700" />
+          <h2 className="text-xl font-extrabold text-slate-900">AI 藥袋標籤辨識設定（選填）</h2>
+        </div>
+        <p className="text-sm text-slate-600 leading-relaxed">
+          影藥袋相時支援「本機離線 OCR（免 Key）」及「Gemini AI 智能讀標籤（準確度最高）」。
+          填入你自己嘅免費 Gemini API Key 即可啟用 AI 辨識，Key 只會安全儲存於你部手機本機。
+        </p>
+        <div className="flex items-center gap-2">
+          <input
+            type={showApiKey ? 'text' : 'password'}
+            value={settings.geminiApiKey ?? ''}
+            onChange={(e) =>
+              onUpdateSettings({ ...settings, geminiApiKey: e.target.value.trim() || undefined })
+            }
+            placeholder="貼上 AIza... 開頭嘅 Gemini API Key"
+            className="h-13 flex-1 rounded-2xl border-2 border-slate-300 px-4 text-base text-slate-900 focus:border-indigo-600 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setShowApiKey((v) => !v)}
+            className="flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl border-2 border-slate-300 bg-slate-50 text-slate-700"
+            aria-label={showApiKey ? '隱藏 API Key' : '顯示 API Key'}
+          >
+            {showApiKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+          </button>
+        </div>
+        <div className="flex items-center justify-between text-xs">
+          <a
+            href="https://aistudio.google.com/apikey"
+            target="_blank"
+            rel="noreferrer"
+            className="font-bold text-indigo-700 underline"
+          >
+            前往 Google AI Studio 免費申請 Key ↗
+          </a>
+          {settings.geminiApiKey && (
+            <span className="font-bold text-emerald-700">✓ 已設定 Gemini Key</span>
+          )}
+        </div>
+      </section>
+
       {/* 4. JSON Backup & Restore */}
       <section className="rounded-3xl border-2 border-slate-200 bg-white p-5 shadow-xs space-y-4">
         <div>
@@ -554,6 +602,10 @@ export function SettingsTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
+          geminiApiKey={settings.geminiApiKey}
+          onSaveGeminiApiKey={(key) =>
+            onUpdateSettings({ ...settings, geminiApiKey: key })
+          }
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

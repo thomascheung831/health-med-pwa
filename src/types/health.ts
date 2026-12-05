@@ -58,6 +58,8 @@ export interface AppSettings {
   remindersEnabled: boolean;
   soundEnabled: boolean;
   userName: string;
+  /** 選填：用家自備嘅 Gemini API Key，只存於本機 IndexedDB，用於 AI 讀取藥袋標籤 */
+  geminiApiKey?: string;
   seeded: boolean;
 }
 

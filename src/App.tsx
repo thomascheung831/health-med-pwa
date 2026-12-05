@@ -350,6 +350,10 @@ export default function App() {
           <TodayTab
             medications={medications}
             medLogs={medLogs}
+            geminiApiKey={settings.geminiApiKey}
+            onSaveGeminiApiKey={(key) =>
+              handleUpdateSettings({ ...settings, geminiApiKey: key })
+            }
             onToggleMedLog={handleToggleMedLog}
             onCheckInTimeGroup={handleCheckInTimeGroup}
             onUpdateMedLogTime={handleUpdateMedLogTime}
