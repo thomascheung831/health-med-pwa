@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { AppSettings, BloodPressureRecord, MedLog, Medication } from '../types/health';
 import {
-  classifyBP,
   formatDateTimeHK,
   formatShortDate,
   shiftDateKey,
@@ -87,7 +86,6 @@ export function TrendsTab({
       await exportBloodPressurePDF({
         rangeLabel: periodLabel,
         bpRecords: filteredBP,
-        medications,
         settings,
       });
     } finally {
@@ -241,18 +239,11 @@ export function TrendsTab({
                 <span className="font-semibold text-slate-600">
                   {formatDateTimeHK(inspectedRecord.measuredAt)}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-3">
                   <span className="font-extrabold text-slate-900">
                     上壓 {inspectedRecord.systolic} / 下壓 {inspectedRecord.diastolic}
                   </span>
-                  <span className="text-slate-600">脈搏 {inspectedRecord.pulse}</span>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-xs font-bold ${
-                      classifyBP(inspectedRecord.systolic, inspectedRecord.diastolic).badgeClass
-                    }`}
-                  >
-                    {classifyBP(inspectedRecord.systolic, inspectedRecord.diastolic).shortLabel}
-                  </span>
+                  <span className="text-slate-600 font-semibold">脈搏 {inspectedRecord.pulse}</span>
                 </div>
               </div>
             )}
@@ -264,11 +255,10 @@ export function TrendsTab({
                 role="img"
                 aria-label="血壓趨勢折線圖"
               >
-                {/* Horizontal grid & reference lines */}
+                {/* Horizontal grid lines */}
                 {[60, 90, 120, 140, 160].map((val) => {
                   if (val > yMax) return null;
                   const y = scaleY(val);
-                  const isDanger = val === 140 || val === 90;
                   return (
                     <g key={val}>
                       <line
@@ -276,17 +266,16 @@ export function TrendsTab({
                         y1={y}
                         x2={svgWidth - pad.right}
                         y2={y}
-                        stroke={isDanger ? '#FCA5A5' : '#E2E8F0'}
-                        strokeWidth={isDanger ? 1.5 : 1}
-                        strokeDasharray={isDanger ? '6 4' : undefined}
+                        stroke="#E2E8F0"
+                        strokeWidth={1}
                       />
                       <text
                         x={pad.left - 8}
                         y={y + 4}
                         textAnchor="end"
                         fontSize="12"
-                        fontWeight={isDanger ? '700' : '500'}
-                        fill={isDanger ? '#B91C1C' : '#64748B'}
+                        fontWeight="500"
+                        fill="#64748B"
                       >
                         {val}
                       </text>
@@ -368,7 +357,7 @@ export function TrendsTab({
               </svg>
             </div>
             <p className="mt-1 text-xs text-slate-500 text-center">
-              紅色虛線為高血壓警戒線（上壓 140 / 下壓 90）· 點擊圖上圓點可查看詳細數值
+              點擊圖上圓點可查看詳細數值
             </p>
           </>
         )}
@@ -385,79 +374,71 @@ export function TrendsTab({
             此時段未有紀錄。
           </div>
         ) : (
-          reversedBP.map((r) => {
-            const st = classifyBP(r.systolic, r.diastolic);
-            return (
-              <div
-                key={r.id}
-                className={`rounded-2xl border-2 bg-white p-4 shadow-xs ${st.cardBorderClass}`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded-full border px-2.5 py-0.5 text-xs font-bold ${st.badgeClass}`}
-                      >
-                        {st.label}
+          reversedBP.map((r) => (
+            <div
+              key={r.id}
+              className="rounded-2xl border-2 border-slate-200 bg-white p-4 shadow-xs"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-bold text-slate-600">
+                      {formatDateTimeHK(r.measuredAt)}
+                    </span>
+                    {r.arm && (
+                      <span className="text-xs font-semibold text-slate-500">
+                        · {r.arm === 'left' ? '左手' : '右手'}
                       </span>
-                      <span className="text-sm font-semibold text-slate-500">
-                        {formatDateTimeHK(r.measuredAt)}
-                      </span>
-                      {r.arm && (
-                        <span className="text-xs font-semibold text-slate-500">
-                          · {r.arm === 'left' ? '左手' : '右手'}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="mt-2 flex items-baseline gap-4">
-                      <div>
-                        <span className="text-xs text-slate-500 block">上壓 / 下壓</span>
-                        <span className="text-2xl font-extrabold text-slate-900">
-                          {r.systolic} / {r.diastolic}
-                        </span>
-                        <span className="text-xs text-slate-500 ml-1">mmHg</span>
-                      </div>
-                      <div>
-                        <span className="text-xs text-slate-500 block">脈搏</span>
-                        <span className="text-xl font-bold text-slate-800">{r.pulse}</span>
-                        <span className="text-xs text-slate-500 ml-1">次/分</span>
-                      </div>
-                    </div>
-
-                    {r.note && (
-                      <p className="mt-2 text-sm text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
-                        備註：{r.note}
-                      </p>
                     )}
                   </div>
 
-                  <div className="flex flex-col gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onEditBP(r)}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 active:bg-slate-200"
-                      aria-label="修改紀錄"
-                    >
-                      <Pencil className="w-5 h-5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (window.confirm('確定要刪除呢筆血壓紀錄？')) {
-                          onDeleteBP(r.id);
-                        }
-                      }}
-                      className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-700 active:bg-red-100"
-                      aria-label="刪除紀錄"
-                    >
-                      <Trash2 className="w-5 h-5" />
-                    </button>
+                  <div className="mt-2 flex items-baseline gap-4">
+                    <div>
+                      <span className="text-xs text-slate-500 block">上壓 / 下壓</span>
+                      <span className="text-2xl font-extrabold text-slate-900">
+                        {r.systolic} / {r.diastolic}
+                      </span>
+                      <span className="text-xs text-slate-500 ml-1">mmHg</span>
+                    </div>
+                    <div>
+                      <span className="text-xs text-slate-500 block">脈搏</span>
+                      <span className="text-xl font-bold text-slate-800">{r.pulse}</span>
+                      <span className="text-xs text-slate-500 ml-1">次/分</span>
+                    </div>
                   </div>
+
+                  {r.note && (
+                    <p className="mt-2 text-sm text-slate-600 bg-slate-50 rounded-xl px-3 py-1.5">
+                      備註：{r.note}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => onEditBP(r)}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 active:bg-slate-200"
+                    aria-label="修改紀錄"
+                  >
+                    <Pencil className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (window.confirm('確定要刪除呢筆血壓紀錄？')) {
+                        onDeleteBP(r.id);
+                      }
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-700 active:bg-red-100"
+                    aria-label="刪除紀錄"
+                  >
+                    <Trash2 className="w-5 h-5" />
+                  </button>
                 </div>
               </div>
-            );
-          })
+            </div>
+          ))
         )}
       </section>
 
@@ -466,7 +447,6 @@ export function TrendsTab({
         <DoctorReportModal
           rangeLabel={periodLabel}
           bpRecords={filteredBP}
-          medications={medications}
           settings={settings}
           onClose={() => setShowReport(false)}
         />

@@ -601,11 +601,12 @@ export function MedicationFormModal({
               (() => {
                 const perDose = parseDosageQuantity(dosage);
                 const daily = Number((perDose * timesPerDay).toFixed(1));
-                const days = daily > 0 ? Math.floor(Number(totalQuantityStr) / daily) : 0;
-                const runOut = shiftDateKey(toLocalDateKey(), days);
+                const days = daily > 0 ? Math.ceil(Number(totalQuantityStr) / daily) : 0;
+                const lastDay = shiftDateKey(toLocalDateKey(), Math.max(0, days - 1));
+                const runOut = shiftDateKey(lastDay, 1);
                 return (
                   <p className="rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-sm font-bold text-teal-900">
-                    每日共需 {daily} 粒，預計可食約 {days} 日（約 {formatDateHK(runOut)} 食完）
+                    每日共需 {daily} 粒，可食約 {days} 日（食至 {formatDateHK(lastDay)}，預計 {formatDateHK(runOut)} 食完）
                   </p>
                 );
               })()}

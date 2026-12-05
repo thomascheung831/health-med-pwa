@@ -138,11 +138,12 @@ export function TodayTab({
       );
   }, [activeMeds, stockMap]);
 
-  // Per-medication effective schedules for selectedDate (respecting startDate & midnight wrap)
+  // Per-medication effective schedules for selectedDate (respecting startDate, midnight wrap & remaining stock!)
   const medSchedules = useMemo(() => {
     return activeMeds
       .map((med) => {
-        const doses = getEffectiveDoseSchedule(med, logsForSelectedDate, selectedDate);
+        const stock = stockMap.get(med.id) ?? null;
+        const doses = getEffectiveDoseSchedule(med, logsForSelectedDate, selectedDate, stock);
         const takenCount = doses.filter((d) => Boolean(d.log)).length;
         const nextUntaken = doses.find((d) => !d.log) ?? null;
         const hasRescheduled = doses.some((d) => !d.log && d.isRescheduled);
@@ -154,7 +155,7 @@ export function TodayTab({
           allTaken: doses.length > 0 && takenCount === doses.length,
           nextUntaken,
           hasRescheduled,
-          stock: stockMap.get(med.id) ?? null,
+          stock,
         };
       })
       .filter((m) => m.doses.length > 0);
@@ -701,6 +702,11 @@ export function TodayTab({
                             )}
                             <p className="text-sm font-semibold text-teal-800 mt-0.5">
                               劑量：{med.dosage}
+                              {stockMap.get(med.id) && (
+                                <span className="ml-2 text-xs font-bold text-slate-600">
+                                  · 剩餘 {stockMap.get(med.id)!.remaining} 粒
+                                </span>
+                              )}
                             </p>
                             {slot.isRescheduled && (
                               <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-amber-100 border border-amber-300 px-2 py-0.5 text-xs font-bold text-amber-950">
@@ -852,6 +858,11 @@ export function TodayTab({
                           )}
                           <p className="text-sm font-semibold text-teal-800 mt-0.5">
                             劑量：{med.dosage} · 每日 {totalCount} 次
+                            {stockMap.get(med.id) && (
+                              <span className="ml-1.5 text-xs font-bold text-slate-600">
+                                · 剩餘 {stockMap.get(med.id)!.remaining} 粒
+                              </span>
+                            )}
                           </p>
                           <div className="mt-1.5 flex flex-wrap items-center gap-2">
                             <span

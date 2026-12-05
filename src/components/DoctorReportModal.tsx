@@ -1,12 +1,7 @@
 import { useState } from 'react';
-import { Printer, Share2, X, Pill } from 'lucide-react';
+import { Printer, Share2, X } from 'lucide-react';
+import { AppSettings, BloodPressureRecord } from '../types/health';
 import {
-  AppSettings,
-  BloodPressureRecord,
-  Medication,
-} from '../types/health';
-import {
-  classifyBP,
   formatDateHK,
   formatDateTimeHK,
   toLocalDateKey,
@@ -16,7 +11,6 @@ import { exportBloodPressurePDF } from '../utils/pdfExporter';
 interface DoctorReportModalProps {
   rangeLabel: string;
   bpRecords: BloodPressureRecord[];
-  medications: Medication[];
   settings: AppSettings;
   onClose: () => void;
 }
@@ -24,12 +18,11 @@ interface DoctorReportModalProps {
 export function DoctorReportModal({
   rangeLabel,
   bpRecords,
-  medications,
   settings,
   onClose,
 }: DoctorReportModalProps) {
   const [exporting, setExporting] = useState(false);
-  const activeMeds = medications.filter((m) => m.active);
+
   const sortedBP = [...bpRecords].sort(
     (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
   );
@@ -45,7 +38,6 @@ export function DoctorReportModal({
     : 0;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
-  const highCount = sortedBP.filter((r) => r.systolic >= 140 || r.diastolic >= 90).length;
 
   return (
     <div
@@ -68,7 +60,6 @@ export function DoctorReportModal({
                   await exportBloodPressurePDF({
                     rangeLabel,
                     bpRecords,
-                    medications,
                     settings,
                   });
                 } finally {
@@ -112,7 +103,9 @@ export function DoctorReportModal({
               </h1>
             </div>
             <div className="text-sm text-slate-600 text-right">
-              <p>統計時段：<span className="font-bold text-slate-900">{rangeLabel}</span></p>
+              <p>
+                統計時段：<span className="font-bold text-slate-900">{rangeLabel}</span>
+              </p>
               <p>報告日期：{formatDateHK(toLocalDateKey())}</p>
             </div>
           </div>
@@ -134,60 +127,18 @@ export function DoctorReportModal({
               <p className="text-xs text-slate-500">次 / 分鐘</p>
             </div>
             <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3">
-              <p className="text-xs font-semibold text-slate-500">上壓範圍 / 過高次數</p>
+              <p className="text-xs font-semibold text-slate-500">上壓範圍</p>
               <p className="text-xl font-extrabold text-slate-900 mt-1">
                 {sortedBP.length ? `${minSys}–${maxSys}` : '--'}
               </p>
-              <p className={`text-xs font-bold ${highCount > 0 ? 'text-red-700' : 'text-emerald-700'}`}>
-                過高警示：{highCount} 次
-              </p>
+              <p className="text-xs text-slate-500">共 {sortedBP.length} 次量度</p>
             </div>
-          </div>
-
-          {/* Current Medications */}
-          <div>
-            <h3 className="text-lg font-extrabold text-slate-900 mb-2.5">現正服用常規藥物（{activeMeds.length} 種）</h3>
-            {activeMeds.length === 0 ? (
-              <p className="text-sm text-slate-500">暫未設定常規藥物。</p>
-            ) : (
-              <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 overflow-hidden">
-                {activeMeds.map((m) => (
-                  <div key={m.id} className="flex items-center gap-3 p-3 bg-white">
-                    {m.photoDataUrl ? (
-                      <img
-                        src={m.photoDataUrl}
-                        alt={m.name}
-                        className="h-12 w-12 rounded-xl object-cover border border-slate-200 shrink-0"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-teal-700 shrink-0">
-                        <Pill className="w-6 h-6" />
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="font-bold text-slate-900">
-                        {m.name}
-                        {m.officialName && m.officialName !== m.name && (
-                          <span className="ml-2 text-sm font-medium text-slate-600">
-                            （{m.officialName}）
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-sm text-slate-700">
-                        劑量：{m.dosage} · 每日 {m.timesPerDay} 次（{m.doseTimes.join('、')}）
-                      </p>
-                      {m.notes && <p className="text-xs text-slate-500">{m.notes}</p>}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
 
           {/* Recent BP Table */}
           <div>
             <h3 className="text-lg font-extrabold text-slate-900 mb-2.5">
-              期內血壓與脈搏紀錄（共 {sortedBP.length} 筆）
+              期內血壓與脈搏明細（共 {sortedBP.length} 筆）
             </h3>
             {sortedBP.length === 0 ? (
               <p className="text-sm text-slate-500">此時段暫無血壓紀錄。</p>
@@ -197,32 +148,25 @@ export function DoctorReportModal({
                   <thead className="bg-slate-100 text-slate-700">
                     <tr>
                       <th className="px-3 py-2.5 font-bold">日期時間</th>
-                      <th className="px-3 py-2.5 font-bold">上壓/下壓</th>
+                      <th className="px-3 py-2.5 font-bold">上壓 / 下壓</th>
                       <th className="px-3 py-2.5 font-bold">脈搏</th>
-                      <th className="px-3 py-2.5 font-bold">狀態</th>
-                      <th className="px-3 py-2.5 font-bold">備註</th>
+                      <th className="px-3 py-2.5 font-bold">手臂 / 備註</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200">
-                    {sortedBP.slice(0, 30).map((r) => {
-                      const st = classifyBP(r.systolic, r.diastolic);
+                    {sortedBP.slice(0, 40).map((r) => {
+                      const armLabel = r.arm === 'left' ? '左手' : r.arm === 'right' ? '右手' : '';
+                      const noteDisplay = [armLabel, r.note || ''].filter(Boolean).join(' · ');
                       return (
                         <tr key={r.id} className="bg-white">
                           <td className="px-3 py-2 whitespace-nowrap font-medium">
                             {formatDateTimeHK(r.measuredAt)}
                           </td>
                           <td className="px-3 py-2 font-extrabold whitespace-nowrap">
-                            {r.systolic} / {r.diastolic}
+                            {r.systolic} / {r.diastolic} mmHg
                           </td>
-                          <td className="px-3 py-2 whitespace-nowrap">{r.pulse}</td>
-                          <td className="px-3 py-2 whitespace-nowrap">
-                            <span
-                              className={`inline-block rounded-full border px-2 py-0.5 text-xs font-bold ${st.badgeClass}`}
-                            >
-                              {st.shortLabel}
-                            </span>
-                          </td>
-                          <td className="px-3 py-2 text-slate-600">{r.note || '—'}</td>
+                          <td className="px-3 py-2 whitespace-nowrap">{r.pulse} 次/分</td>
+                          <td className="px-3 py-2 text-slate-600">{noteDisplay || '—'}</td>
                         </tr>
                       );
                     })}
@@ -233,7 +177,7 @@ export function DoctorReportModal({
           </div>
 
           <p className="text-xs text-slate-500 pt-2 border-t border-slate-200">
-            * 本報告數據由家用血壓計及個人紀錄彙整，僅供覆診時向醫生參考。
+            * 本報告數據由家用血壓計量度紀錄彙整，供覆診時向醫生提供參考。
           </p>
         </div>
       </div>

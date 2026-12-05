@@ -24,6 +24,8 @@ const STORE_META = 'meta';
 export const DEFAULT_SETTINGS: AppSettings = {
   fontSize: 'normal',
   remindersEnabled: false,
+  remindBeforeMinutes: 30,
+  remindAtExactTime: true,
   soundEnabled: true,
   userName: '',
   seeded: false,

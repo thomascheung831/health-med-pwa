@@ -57,12 +57,16 @@ export interface MedStockInfo {
   remaining: number;
   dailyUsage: number;
   daysLeft: number;
+  /** 最後一日仲有藥食嘅日期 (YYYY-MM-DD)，若已食完則為 null */
+  lastDoseDate: string | null;
+  /** 預計完全食完（變為 0 粒）嘅日期 (YYYY-MM-DD) */
   estimatedRunOutDate: string;
   status: 'ok' | 'low' | 'empty';
 }
 
 /**
- * 根據藥物總存量、每次劑量、每日次數及已打卡次數，計算剩餘藥量及預計食完日期
+ * 根據藥物總存量、每次劑量、每日次數及「實際已打卡次數」扣減計算剩餘藥量及預計食完日期。
+ * 注意：只會按實際打卡紀錄扣減（若病人因不適停食 1-2 日，未打卡嘅藥唔會被扣走）。
  */
 export function getMedicationStockInfo(
   med: Medication,
@@ -79,8 +83,45 @@ export function getMedicationStockInfo(
   ).length;
 
   const remaining = Math.max(0, Number((med.totalQuantity - takenSinceStock * perDose).toFixed(1)));
-  const daysLeft = dailyUsage > 0 ? Math.floor(remaining / dailyUsage) : 0;
-  const estimatedRunOutDate = shiftDateKey(toLocalDateKey(), daysLeft);
+  const todayKey = toLocalDateKey();
+
+  if (remaining <= 0 || dailyUsage <= 0) {
+    return {
+      totalQuantity: med.totalQuantity,
+      remaining: 0,
+      dailyUsage,
+      daysLeft: 0,
+      lastDoseDate: null,
+      estimatedRunOutDate: todayKey,
+      status: 'empty',
+    };
+  }
+
+  // 計算今日剩餘未食嘅次數會消耗幾多粒，從而精準推算最後一日有藥嘅日期 (lastDoseDate)
+  const todayLogs = allMedLogs.filter((l) => l.date === todayKey && l.medicationId === med.id);
+  const todayStartDate = getMedStartDate(med);
+  let todayScheduledCount = dosesPerDay;
+  if (todayKey === todayStartDate) {
+    const baseTimes = med.doseTimes?.length ? med.doseTimes : [med.firstDoseTime || '08:00'];
+    const firstMin = hhmmToMinutes(med.firstDoseTime || baseTimes[0] || '08:00');
+    todayScheduledCount = baseTimes.filter(
+      (t, idx) => idx === 0 || hhmmToMinutes(t) >= firstMin
+    ).length;
+  }
+  const todayUntakenCount = Math.max(0, todayScheduledCount - todayLogs.length);
+  const todayNeededPills = todayUntakenCount * perDose;
+
+  let lastDoseDate: string;
+  if (remaining <= todayNeededPills) {
+    lastDoseDate = todayKey;
+  } else {
+    const afterTodayRemaining = remaining - todayNeededPills;
+    const extraFullDays = Math.ceil(afterTodayRemaining / dailyUsage);
+    lastDoseDate = shiftDateKey(todayKey, extraFullDays);
+  }
+
+  const daysLeft = Math.ceil(remaining / dailyUsage);
+  const estimatedRunOutDate = shiftDateKey(lastDoseDate, 1);
 
   let status: 'ok' | 'low' | 'empty' = 'ok';
   if (remaining <= 0) {
@@ -94,6 +135,7 @@ export function getMedicationStockInfo(
     remaining,
     dailyUsage,
     daysLeft,
+    lastDoseDate,
     estimatedRunOutDate,
     status,
   };
@@ -101,19 +143,28 @@ export function getMedicationStockInfo(
 
 /**
  * 計算某隻藥喺指定日期嘅實際有效食藥時間表：
- * 1. 若 selectedDate 早於藥物首次登記日 (startDate)，回傳空陣列（不顯示過去未登記前嘅紀錄）。
- * 2. 若 selectedDate 正好係首次登記日，且某次時間因跨日而早於首次服用時間（例如 23:50 起每 6 小時 -> 05:50、11:50），
- *    該跨日時段屬於翌日（如 12月6日），不會錯誤顯示喺當日早上。
- * 3. 若某次因故延遲咗食藥，系統會自動按該藥嘅相隔小時數 (intervalHours) 順延後續未食嘅提醒時間。
+ * 1. 若 selectedDate 早於藥物首次登記日 (startDate)，回傳空陣列。
+ * 2. 若藥物有設定總存量 (totalQuantity)，且 selectedDate 為未來日期並已超過最後有藥日期 (lastDoseDate)，回傳空陣列（不再顯示已食完嘅藥）。
+ * 3. 若 selectedDate 正好係首次登記日，跨過午夜嘅時段屬於翌日而非當日早上。
+ * 4. 若某次因故延遲咗食藥，系統會自動按該藥嘅相隔小時數 (intervalHours) 順延後續未食嘅提醒時間。
  */
 export function getEffectiveDoseSchedule(
   med: Medication,
   medLogsForDate: MedLog[],
-  selectedDate?: string
+  selectedDate?: string,
+  stockInfo?: MedStockInfo | null
 ): EffectiveDoseSlot[] {
   const startDate = getMedStartDate(med);
   if (selectedDate && selectedDate < startDate) {
     return [];
+  }
+
+  // 若為未來日期且已超過剩餘藥量可支撐嘅最後一日，不顯示該藥物
+  const todayKey = toLocalDateKey();
+  if (selectedDate && selectedDate > todayKey && stockInfo) {
+    if (!stockInfo.lastDoseDate || selectedDate > stockInfo.lastDoseDate) {
+      return [];
+    }
   }
 
   const baseTimes =

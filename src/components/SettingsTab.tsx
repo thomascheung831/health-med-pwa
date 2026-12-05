@@ -380,6 +380,73 @@ export function SettingsTab({
           </button>
         </div>
 
+        {/* Advance Reminder + Exact-Time Reminder Settings */}
+        <div className="rounded-2xl border-2 border-teal-200 bg-teal-50/50 p-3.5 space-y-3">
+          <div>
+            <p className="font-bold text-teal-950">食藥前幾多分鐘提早提醒</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {[
+                { mins: 0, label: '不提早' },
+                { mins: 10, label: '早 10 分鐘' },
+                { mins: 15, label: '早 15 分鐘' },
+                { mins: 30, label: '早 30 分鐘' },
+                { mins: 60, label: '早 60 分鐘' },
+              ].map((opt) => {
+                const selected = (settings.remindBeforeMinutes ?? 30) === opt.mins;
+                return (
+                  <button
+                    key={opt.mins}
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({ ...settings, remindBeforeMinutes: opt.mins })
+                    }
+                    className={`h-11 rounded-xl border-2 px-3 text-sm font-bold transition ${
+                      selected
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-teal-200 bg-white text-teal-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between rounded-xl bg-white px-3.5 py-2.5 border border-teal-200">
+            <div>
+              <p className="font-bold text-slate-900 text-sm">夠鐘食藥當刻再提醒一次</p>
+              <p className="text-xs text-slate-500">
+                {(settings.remindBeforeMinutes ?? 30) > 0 && (settings.remindAtExactTime ?? true)
+                  ? `例如 02:30 食藥：會喺提早 ${settings.remindBeforeMinutes ?? 30} 分鐘及 02:30 各提醒一次`
+                  : (settings.remindBeforeMinutes ?? 30) > 0
+                    ? `只喺食藥前 ${settings.remindBeforeMinutes ?? 30} 分鐘提早提醒`
+                    : '只喺夠鐘當刻提醒'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={settings.remindAtExactTime ?? true}
+              onClick={() =>
+                onUpdateSettings({
+                  ...settings,
+                  remindAtExactTime: !(settings.remindAtExactTime ?? true),
+                })
+              }
+              className={`relative h-8 w-14 shrink-0 rounded-full transition ${
+                (settings.remindAtExactTime ?? true) ? 'bg-teal-600' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white shadow transition-transform ${
+                  (settings.remindAtExactTime ?? true) ? 'translate-x-6' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </div>
+
         {/* Auto-calculated reminder schedule overview */}
         <div className="space-y-2 pt-1">
           <p className="text-sm font-bold text-slate-600">

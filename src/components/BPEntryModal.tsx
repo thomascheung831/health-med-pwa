@@ -1,7 +1,5 @@
 import React, { useState } from 'react';
 import {
-  AlertTriangle,
-  CheckCircle2,
   HeartPulse,
   Minus,
   Plus,
@@ -9,7 +7,6 @@ import {
 } from 'lucide-react';
 import { BloodPressureRecord } from '../types/health';
 import {
-  classifyBP,
   generateId,
   toDateTimeLocalInput,
 } from '../utils/healthHelpers';
@@ -42,15 +39,6 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
   const sysNum = Number(systolic);
   const diaNum = Number(diastolic);
   const pulseNum = Number(pulse);
-  const isValidPreview =
-    !Number.isNaN(sysNum) &&
-    !Number.isNaN(diaNum) &&
-    sysNum >= 50 &&
-    sysNum <= 260 &&
-    diaNum >= 30 &&
-    diaNum <= 180;
-
-  const status = isValidPreview ? classifyBP(sysNum, diaNum) : null;
 
   const adjustVal = (
     current: string,
@@ -104,7 +92,7 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
           <div className="flex items-center gap-2.5">
             <HeartPulse className="w-7 h-7" />
             <h2 className="text-xl font-bold">
-              {initialRecord ? '修改血壓紀錄' : '快速記錄血壓'}
+              {initialRecord ? '修改血壓紀錄' : '記錄血壓'}
             </h2>
           </div>
           <button
@@ -118,26 +106,6 @@ export function BPEntryModal({ initialRecord, onSave, onClose }: BPEntryModalPro
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          {/* Live Health Indicator */}
-          {status && (
-            <div
-              className={`rounded-2xl border-2 p-4 ${status.cardBgClass} ${status.cardBorderClass}`}
-            >
-              <div className="flex items-center gap-2 font-bold text-lg">
-                {status.level === 'normal' ? (
-                  <CheckCircle2 className={`w-6 h-6 shrink-0 ${status.textClass}`} />
-                ) : (
-                  <AlertTriangle className={`w-6 h-6 shrink-0 ${status.textClass}`} />
-                )}
-                <span className={status.textClass}>{status.label}</span>
-                <span className="ml-auto text-base font-semibold text-slate-700">
-                  {sysNum} / {diaNum} mmHg
-                </span>
-              </div>
-              <p className="mt-1.5 text-sm leading-relaxed text-slate-800">{status.advice}</p>
-            </div>
-          )}
-
           {/* Systolic (上壓) */}
           <div>
             <label className="block font-bold text-slate-800 mb-2">

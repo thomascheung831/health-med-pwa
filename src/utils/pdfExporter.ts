@@ -1,6 +1,5 @@
-import { AppSettings, BloodPressureRecord, Medication } from '../types/health';
+import { AppSettings, BloodPressureRecord } from '../types/health';
 import {
-  classifyBP,
   formatDateHK,
   formatDateTimeHK,
   toLocalDateKey,
@@ -117,14 +116,12 @@ function buildPdfFromJpegPages(jpegPages: Array<{ dataUrl: string; width: number
 export async function exportBloodPressurePDF(params: {
   rangeLabel: string;
   bpRecords: BloodPressureRecord[];
-  medications: Medication[];
   settings: AppSettings;
 }): Promise<'shared' | 'downloaded'> {
-  const { rangeLabel, bpRecords, medications, settings } = params;
+  const { rangeLabel, bpRecords, settings } = params;
   const sortedBP = [...bpRecords].sort(
     (a, b) => new Date(b.measuredAt).getTime() - new Date(a.measuredAt).getTime()
   );
-  const activeMeds = medications.filter((m) => m.active);
 
   const avgSys = sortedBP.length
     ? Math.round(sortedBP.reduce((s, r) => s + r.systolic, 0) / sortedBP.length)
@@ -137,7 +134,6 @@ export async function exportBloodPressurePDF(params: {
     : 0;
   const maxSys = sortedBP.length ? Math.max(...sortedBP.map((r) => r.systolic)) : 0;
   const minSys = sortedBP.length ? Math.min(...sortedBP.map((r) => r.systolic)) : 0;
-  const highCount = sortedBP.filter((r) => r.systolic >= 140 || r.diastolic >= 90).length;
 
   // High-res A4 canvas (1240 x 1754 px ≈ 150 DPI)
   const W = 1240;
@@ -223,10 +219,10 @@ export async function exportBloodPressurePDF(params: {
       accent: '#0F172A',
     },
     {
-      label: '上壓範圍 / 過高次數',
+      label: '上壓範圍',
       value: sortedBP.length ? `${minSys} – ${maxSys}` : '--',
-      sub: `過高警示：${highCount} 次`,
-      accent: highCount > 0 ? '#B91C1C' : '#047857',
+      sub: `共 ${sortedBP.length} 次量度`,
+      accent: '#475569',
     },
   ];
 
@@ -255,47 +251,6 @@ export async function exportBloodPressurePDF(params: {
 
   y += boxH + 40;
 
-  // Current Routine Medications Summary (for Doctor Reference)
-  if (activeMeds.length > 0) {
-    ensureSpace(80);
-    ctx.fillStyle = '#0F172A';
-    ctx.font = `800 28px ${FONT}`;
-    ctx.fillText(`現正服用藥物（${activeMeds.length} 種）`, PAD, y);
-    y += 18;
-
-    ctx.strokeStyle = '#0F766E';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(PAD, y);
-    ctx.lineTo(W - PAD, y);
-    ctx.stroke();
-    y += 28;
-
-    for (const m of activeMeds) {
-      ensureSpace(64);
-      const medTitle =
-        m.officialName && m.officialName !== m.name
-          ? `${m.name}（${m.officialName}）`
-          : m.name;
-      ctx.fillStyle = '#0F172A';
-      ctx.font = `700 23px ${FONT}`;
-      ctx.fillText(`• ${medTitle}`, PAD, y);
-      y += 28;
-
-      ctx.fillStyle = '#475569';
-      ctx.font = `500 20px ${FONT}`;
-      ctx.fillText(
-        `  劑量：${m.dosage} · 每日 ${m.timesPerDay} 次（${m.doseTimes.join('、')}）${
-          m.notes ? ` · ${m.notes}` : ''
-        }`,
-        PAD,
-        y
-      );
-      y += 32;
-    }
-    y += 18;
-  }
-
   // Blood Pressure Table
   ensureSpace(120);
   ctx.fillStyle = '#0F172A';
@@ -317,10 +272,9 @@ export async function exportBloodPressurePDF(params: {
     ctx.fillStyle = '#334155';
     ctx.font = `800 21px ${FONT}`;
     ctx.fillText('日期時間', PAD + 14, y + 32);
-    ctx.fillText('上壓 / 下壓', PAD + 270, y + 32);
-    ctx.fillText('脈搏', PAD + 490, y + 32);
-    ctx.fillText('狀態', PAD + 610, y + 32);
-    ctx.fillText('備註', PAD + 770, y + 32);
+    ctx.fillText('上壓 / 下壓', PAD + 280, y + 32);
+    ctx.fillText('脈搏', PAD + 520, y + 32);
+    ctx.fillText('手臂 / 備註', PAD + 660, y + 32);
     y += 48;
   };
 
@@ -343,7 +297,6 @@ export async function exportBloodPressurePDF(params: {
       }
 
       const r = sortedBP[idx];
-      const st = classifyBP(r.systolic, r.diastolic);
       const rowBg = idx % 2 === 0 ? '#FFFFFF' : '#F8FAFC';
       ctx.fillStyle = rowBg;
       ctx.fillRect(PAD, y, W - PAD * 2, 48);
@@ -360,22 +313,18 @@ export async function exportBloodPressurePDF(params: {
       ctx.fillText(formatDateTimeHK(r.measuredAt), PAD + 14, y + 31);
 
       ctx.font = `800 23px ${FONT}`;
-      ctx.fillText(`${r.systolic} / ${r.diastolic}`, PAD + 270, y + 31);
+      ctx.fillText(`${r.systolic} / ${r.diastolic} mmHg`, PAD + 280, y + 31);
 
       ctx.font = `600 21px ${FONT}`;
-      ctx.fillText(`${r.pulse}`, PAD + 490, y + 31);
-
-      ctx.fillStyle = st.dotColor;
-      ctx.font = `800 21px ${FONT}`;
-      ctx.fillText(st.label, PAD + 610, y + 31);
+      ctx.fillText(`${r.pulse} 次/分`, PAD + 520, y + 31);
 
       ctx.fillStyle = '#475569';
       ctx.font = `500 20px ${FONT}`;
       const noteText = [r.arm === 'left' ? '左手' : r.arm === 'right' ? '右手' : '', r.note || '']
         .filter(Boolean)
         .join(' · ')
-        .slice(0, 18);
-      ctx.fillText(noteText || '—', PAD + 770, y + 31);
+        .slice(0, 22);
+      ctx.fillText(noteText || '—', PAD + 660, y + 31);
 
       y += 48;
     }

@@ -33,6 +33,7 @@ import {
 import {
   generateId,
   getEffectiveDoseSchedule,
+  getMedicationStockInfo,
   playReminderChime,
   toLocalDateKey,
 } from './utils/healthHelpers';
@@ -119,39 +120,75 @@ export default function App() {
         now.getMinutes()
       ).padStart(2, '0')}`;
 
+      const nowMin = now.getHours() * 60 + now.getMinutes();
+      const beforeMins = settings.remindBeforeMinutes ?? 30;
+      const remindExact = settings.remindAtExactTime ?? true;
+
       const todayLogs = medLogs.filter((l) => l.date === today);
-      const dueUntaken: Array<{ med: Medication; doseIndex: number }> = [];
+      const advanceDue: Array<{ med: Medication; targetTime: string }> = [];
+      const exactDue: Array<{ med: Medication; targetTime: string }> = [];
+
       for (const med of medications) {
         if (!med.active) continue;
-        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs, today);
+        const stockInfo = getMedicationStockInfo(med, medLogs);
+        if (stockInfo && stockInfo.status === 'empty') continue;
+
+        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs, today, stockInfo);
         for (const slot of effectiveSchedule) {
           if (slot.log || slot.isNextDay) continue;
-          if (slot.effectiveTime === currentHHMM) {
-            dueUntaken.push({ med, doseIndex: slot.doseIndex });
+
+          // 1. Advance reminder (e.g. 30 minutes before 02:30 -> fires at 02:00)
+          if (beforeMins > 0 && slot.effectiveMinutes - beforeMins === nowMin) {
+            advanceDue.push({ med, targetTime: slot.effectiveTime });
+          }
+
+          // 2. Exact-time reminder (fires at 02:30)
+          if (remindExact && slot.effectiveMinutes === nowMin) {
+            exactDue.push({ med, targetTime: slot.effectiveTime });
           }
         }
       }
 
-      if (dueUntaken.length === 0) return;
-
-      const key = `${today}__${currentHHMM}`;
-      if (firedRemindersRef.current.has(key)) return;
-
-      firedRemindersRef.current.add(key);
-      const medNames = Array.from(new Set(dueUntaken.map((d) => d.med.name))).join('、');
-      const msg = `夠鐘食藥喇（${currentHHMM}）！記得食：${medNames}`;
-      setActiveReminderBanner(msg);
-      if (settings.soundEnabled) {
-        playReminderChime();
+      if (advanceDue.length > 0) {
+        const key = `${today}__advance_${beforeMins}__${currentHHMM}`;
+        if (!firedRemindersRef.current.has(key)) {
+          firedRemindersRef.current.add(key);
+          const medNames = Array.from(new Set(advanceDue.map((d) => d.med.name))).join('、');
+          const targetTime = advanceDue[0].targetTime;
+          const msg = `仲有 ${beforeMins} 分鐘就夠鐘食藥（${targetTime}）！記得準備：${medNames}`;
+          setActiveReminderBanner(msg);
+          if (settings.soundEnabled) playReminderChime();
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(`安心健康簿 · 提早 ${beforeMins} 分鐘提醒`, {
+                body: msg,
+                icon: './icons/icon-192.png',
+              });
+            } catch {
+              // ignore
+            }
+          }
+        }
       }
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          new Notification(`安心健康簿 · ${currentHHMM} 食藥提醒`, {
-            body: msg,
-            icon: './icons/icon-192.png',
-          });
-        } catch {
-          // ignore
+
+      if (exactDue.length > 0) {
+        const key = `${today}__exact__${currentHHMM}`;
+        if (!firedRemindersRef.current.has(key)) {
+          firedRemindersRef.current.add(key);
+          const medNames = Array.from(new Set(exactDue.map((d) => d.med.name))).join('、');
+          const msg = `夠鐘食藥喇（${currentHHMM}）！記得食：${medNames}`;
+          setActiveReminderBanner(msg);
+          if (settings.soundEnabled) playReminderChime();
+          if ('Notification' in window && Notification.permission === 'granted') {
+            try {
+              new Notification(`安心健康簿 · ${currentHHMM} 夠鐘食藥`, {
+                body: msg,
+                icon: './icons/icon-192.png',
+              });
+            } catch {
+              // ignore
+            }
+          }
         }
       }
     };
@@ -444,7 +481,7 @@ export default function App() {
             <Pill
               className={`w-7 h-7 ${activeTab === 'settings' ? 'stroke-[2.5]' : 'stroke-2'}`}
             />
-            <span className="mt-1 text-sm font-extrabold">藥物設定</span>
+            <span className="mt-1 text-sm font-extrabold">系統/藥物設定</span>
           </button>
         </div>
       </nav>

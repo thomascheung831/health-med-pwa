@@ -62,6 +62,10 @@ export interface BloodPressureRecord {
 export interface AppSettings {
   fontSize: 'normal' | 'large';
   remindersEnabled: boolean;
+  /** 食藥時間前多少分鐘提早提醒（0 表示不提早，例如 10 / 15 / 30 / 60） */
+  remindBeforeMinutes?: number;
+  /** 夠鐘食藥當刻是否再提醒一次（預設 true） */
+  remindAtExactTime?: boolean;
   soundEnabled: boolean;
   userName: string;
   seeded: boolean;
