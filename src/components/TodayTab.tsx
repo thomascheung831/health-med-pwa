@@ -718,12 +718,6 @@ export function TodayTab({
                                 </span>
                               )}
                             </p>
-                            {slot.isRescheduled && (
-                              <p className="mt-1 inline-flex items-center gap-1 rounded-lg bg-amber-100 border border-amber-300 px-2 py-0.5 text-xs font-bold text-amber-950">
-                                已自動順延（原 {slot.originalTime} →{' '}
-                                {slot.isNextDay ? `翌日 ${slot.effectiveTime}` : slot.effectiveTime}）
-                              </p>
-                            )}
                             {med.notes && (
                               <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{med.notes}</p>
                             )}
@@ -887,11 +881,6 @@ export function TodayTab({
                                   : nextUntaken.effectiveTime}
                               </span>
                             )}
-                            {hasRescheduled && (
-                              <span className="rounded-lg bg-amber-100 px-2 py-0.5 text-xs font-bold text-amber-900">
-                                已自動順延
-                              </span>
-                            )}
                           </div>
                         </div>
 
@@ -935,12 +924,6 @@ export function TodayTab({
                                           : slot.effectiveTime}
                                       </span>
                                     </div>
-
-                                    {slot.isRescheduled && (
-                                      <p className="mt-1 text-xs font-bold text-amber-800">
-                                        因前次延遲，已順延（原 {slot.originalTime}）
-                                      </p>
-                                    )}
 
                                     <div className="mt-2 flex flex-wrap items-center gap-2.5">
                                       {isTaken && slot.log ? (
