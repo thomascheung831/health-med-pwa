@@ -10,6 +10,13 @@ export interface ParsedLabelResult {
   rawText?: string;
 }
 
+export interface ParsedBPResult {
+  systolic?: number;
+  diastolic?: number;
+  pulse?: number;
+  rawText?: string;
+}
+
 const VALID_INTERVALS = [3, 4, 6, 8, 12];
 
 function normalizeInterval(hours?: number, timesPerDay?: number): number | undefined {
@@ -252,6 +259,116 @@ export function parseHKLabelText(rawText: string): ParsedLabelResult {
     intervalHours,
     totalQuantity,
     notes: noteHits.length > 0 ? noteHits.join('、') : undefined,
+    rawText: text.trim(),
+  };
+}
+
+/**
+ * 免費本機 OCR 讀取血壓計液晶螢幕數值（上壓 SYS、下壓 DIA、脈搏 PULSE）
+ */
+export async function scanBPMonitorWithLocalOCR(
+  imageDataUrl: string,
+  onProgress?: (pct: number) => void
+): Promise<ParsedBPResult> {
+  onProgress?.(8);
+  const enhancedImage = await preprocessImageForOCR(imageDataUrl);
+  onProgress?.(18);
+
+  const { createWorker } = await import('tesseract.js');
+  // English-only pack is lightweight (~2MB) and much faster/cleaner for LCD digits
+  const worker = await createWorker('eng', 1, {
+    logger: (m) => {
+      if (m.status === 'recognizing text' && typeof m.progress === 'number') {
+        onProgress?.(Math.min(98, Math.max(20, Math.round(m.progress * 100))));
+      }
+    },
+  });
+
+  try {
+    const {
+      data: { text },
+    } = await worker.recognize(enhancedImage);
+    onProgress?.(100);
+    return parseBPMonitorText(text);
+  } finally {
+    await worker.terminate();
+  }
+}
+
+/**
+ * 從血壓計螢幕 OCR 文字中提取「上壓 / 下壓 / 脈搏」
+ */
+export function parseBPMonitorText(rawText: string): ParsedBPResult {
+  const text = (rawText || '').replace(/\r/g, '\n');
+  const upper = text.toUpperCase();
+
+  let systolic: number | undefined;
+  let diastolic: number | undefined;
+  let pulse: number | undefined;
+
+  // 1. 優先嘗試配對帶標籤嘅數值（如 SYS 128, DIA 78, PUL 72）
+  const sysMatch = upper.match(/SYS[^\d]{0,12}(\d{2,3})/);
+  const diaMatch = upper.match(/DIA[^\d]{0,12}(\d{2,3})/);
+  const pulMatch = upper.match(/(?:PUL|PULSE|HR|BPM)[^\d]{0,12}(\d{2,3})/);
+
+  if (sysMatch) {
+    const v = Number(sysMatch[1]);
+    if (v >= 70 && v <= 250) systolic = v;
+  }
+  if (diaMatch) {
+    const v = Number(diaMatch[1]);
+    if (v >= 40 && v <= 150) diastolic = v;
+  }
+  if (pulMatch) {
+    const v = Number(pulMatch[1]);
+    if (v >= 35 && v <= 200) pulse = v;
+  }
+
+  // 2. 若未能透過標籤完整配對，按由上至下嘅數字順序推斷（家用血壓計標準排列：上壓 -> 下壓 -> 脈搏）
+  if (!systolic || !diastolic || !pulse) {
+    // 先移除時間格式 (如 08:30) 與日期格式 (如 12/05)，避免誤當血壓
+    const scrubbed = text
+      .replace(/\b\d{1,2}:\d{2}\b/g, ' ')
+      .replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/g, ' ');
+
+    const nums = Array.from(scrubbed.matchAll(/\b(\d{2,3})\b/g))
+      .map((m) => Number(m[1]))
+      .filter((n) => n >= 35 && n <= 250);
+
+    // 尋找最合理嘅 (上壓, 下壓) 組合：上壓 80-240，下壓 40-145，且 上壓 - 下壓 >= 15
+    if (!systolic || !diastolic) {
+      for (let i = 0; i < nums.length - 1; i++) {
+        const a = nums[i];
+        const b = nums[i + 1];
+        if (a >= 80 && a <= 240 && b >= 40 && b <= 145 && a - b >= 15) {
+          systolic = systolic ?? a;
+          diastolic = diastolic ?? b;
+          if (!pulse && i + 2 < nums.length) {
+            const c = nums[i + 2];
+            if (c >= 35 && c <= 200) pulse = c;
+          }
+          break;
+        }
+      }
+    }
+
+    // 若上壓同下壓都有，剩餘數字搵脈搏
+    if (systolic && diastolic && !pulse) {
+      const remaining = nums.filter((n) => n !== systolic && n !== diastolic);
+      const plausiblePulse = remaining.find((n) => n >= 40 && n <= 160);
+      if (plausiblePulse) pulse = plausiblePulse;
+    }
+  }
+
+  // 確保合理性：下壓不可大於或等於上壓
+  if (systolic && diastolic && diastolic >= systolic) {
+    diastolic = undefined;
+  }
+
+  return {
+    systolic,
+    diastolic,
+    pulse,
     rawText: text.trim(),
   };
 }
