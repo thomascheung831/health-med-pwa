@@ -82,6 +82,8 @@ export interface Medication {
   name: string;
   dosage: string;
   slots: TimeSlotId[];
+  /** 每隻藥喺各時段嘅專屬食藥時間 (HH:mm) */
+  slotTimes?: Partial<Record<TimeSlotId, string>>;
   photoDataUrl?: string;
   notes?: string;
   active: boolean;

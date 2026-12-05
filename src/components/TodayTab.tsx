@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
   BellRing,
+  Camera,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   HeartPulse,
+  Pencil,
   Pill,
   Plus,
   RotateCcw,
@@ -28,6 +30,7 @@ import {
   toLocalDateKey,
 } from '../utils/healthHelpers';
 import { SlotIcon } from './SlotIcon';
+import { MedicationFormModal } from './MedicationFormModal';
 
 interface TodayTabProps {
   medications: Medication[];
@@ -37,8 +40,8 @@ interface TodayTabProps {
   onToggleMedLog: (medId: string, slot: TimeSlotId, dateKey: string, customTimeHHMM?: string) => void;
   onCheckInSlot: (medIds: string[], slot: TimeSlotId, dateKey: string) => void;
   onUpdateMedLogTime: (log: MedLog, newTimeHHMM: string) => void;
+  onSaveMedication: (med: Medication) => void;
   onOpenBPModal: () => void;
-  onGoToSettings: () => void;
 }
 
 export function TodayTab({
@@ -49,12 +52,14 @@ export function TodayTab({
   onToggleMedLog,
   onCheckInSlot,
   onUpdateMedLogTime,
+  onSaveMedication,
   onOpenBPModal,
-  onGoToSettings,
 }: TodayTabProps) {
   const todayKey = toLocalDateKey();
   const [selectedDate, setSelectedDate] = useState<string>(todayKey);
   const [previewPhoto, setPreviewPhoto] = useState<{ src: string; title: string; dosage: string } | null>(null);
+  const [showMedForm, setShowMedForm] = useState(false);
+  const [editingMed, setEditingMed] = useState<Medication | null>(null);
   const [editingTimeTarget, setEditingTimeTarget] = useState<{
     med: Medication;
     slot: TimeSlotId;
@@ -128,7 +133,7 @@ export function TodayTab({
   const openTimeEditor = (med: Medication, slot: TimeSlotId, existingLog?: MedLog) => {
     const defaultHHMM = existingLog
       ? formatTimeHHMM(existingLog.takenAt)
-      : settings.slotReminderTimes[slot] || '08:30';
+      : med.slotTimes?.[slot] || settings.slotReminderTimes[slot] || '08:30';
     setEditingTimeTarget({ med, slot, existingLog, timeValue: defaultHHMM });
   };
 
@@ -291,20 +296,37 @@ export function TodayTab({
         </div>
       </div>
 
+      {/* Quick Add Medication Button (Always accessible on Today page) */}
+      <button
+        type="button"
+        onClick={() => {
+          setEditingMed(null);
+          setShowMedForm(true);
+        }}
+        className="flex h-15 w-full items-center justify-center gap-2.5 rounded-2xl border-2 border-teal-700 bg-teal-50 px-4 text-lg font-extrabold text-teal-900 shadow-xs hover:bg-teal-100 active:scale-[0.98] transition"
+      >
+        <Plus className="w-6 h-6 stroke-[2.5]" />
+        新增藥物（加入藥名、影相、食藥時間）
+      </button>
+
       {/* Empty Medications State */}
       {slotGroups.length === 0 ? (
         <div className="rounded-3xl border-2 border-dashed border-slate-300 bg-white p-8 text-center">
-          <Pill className="mx-auto h-12 w-12 text-slate-400" />
-          <h3 className="mt-3 text-xl font-bold text-slate-800">未設定常規藥物</h3>
-          <p className="mt-1.5 text-slate-600">
-            請先到「藥物設定」加入日常需要服用嘅藥物，仲可以影低藥物相片方便認藥。
+          <Pill className="mx-auto h-12 w-12 text-teal-600" />
+          <h3 className="mt-3 text-xl font-bold text-slate-800">尚未加入任何藥物</h3>
+          <p className="mt-1.5 text-slate-600 leading-relaxed">
+            點擊下方按鈕即可加入日常要食嘅藥物，仲可以即時影低藥物相片同設定食藥時間。
           </p>
           <button
             type="button"
-            onClick={onGoToSettings}
-            className="mt-5 h-14 rounded-2xl bg-teal-700 px-6 font-bold text-white shadow"
+            onClick={() => {
+              setEditingMed(null);
+              setShowMedForm(true);
+            }}
+            className="mt-5 inline-flex h-14 items-center gap-2 rounded-2xl bg-teal-700 px-6 font-bold text-white shadow-md hover:bg-teal-800 active:scale-95"
           >
-            前往設定藥物
+            <Camera className="w-5 h-5" />
+            立即加入第一隻藥物
           </button>
         </div>
       ) : (
@@ -418,12 +440,12 @@ export function TodayTab({
                           {med.name}
                         </p>
                         <p className="text-sm font-semibold text-teal-800 mt-0.5">
-                          劑量：{med.dosage}
+                          劑量：{med.dosage} · 食藥時間：{med.slotTimes?.[slotMeta.id] || scheduledTime}
                         </p>
                         {med.notes && (
                           <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">{med.notes}</p>
                         )}
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
                           {isTaken && log ? (
                             <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-900">
                               <CheckCircle2 className="w-3.5 h-3.5" />
@@ -439,7 +461,18 @@ export function TodayTab({
                             onClick={() => openTimeEditor(med, slotMeta.id, log)}
                             className="text-xs font-bold text-teal-700 underline underline-offset-2 py-0.5"
                           >
-                            {isTaken ? '修改時間' : '補登時間'}
+                            {isTaken ? '改打卡時間' : '補登時間'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMed(med);
+                              setShowMedForm(true);
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-slate-600 underline underline-offset-2 py-0.5"
+                          >
+                            <Pencil className="w-3 h-3" />
+                            {med.photoDataUrl ? '改藥物/相片' : '影相/改時間'}
                           </button>
                         </div>
                       </div>
@@ -548,6 +581,22 @@ export function TodayTab({
             </div>
           </div>
         </div>
+      )}
+      {/* Add/Edit Medication Modal directly from Today tab */}
+      {showMedForm && (
+        <MedicationFormModal
+          initialMed={editingMed}
+          defaultSlotTimes={settings.slotReminderTimes}
+          onSave={(med) => {
+            onSaveMedication(med);
+            setShowMedForm(false);
+            setEditingMed(null);
+          }}
+          onClose={() => {
+            setShowMedForm(false);
+            setEditingMed(null);
+          }}
+        />
       )}
     </div>
   );

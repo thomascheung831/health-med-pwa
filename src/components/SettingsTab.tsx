@@ -486,6 +486,7 @@ export function SettingsTab({
       {showMedForm && (
         <MedicationFormModal
           initialMed={editingMed}
+          defaultSlotTimes={settings.slotReminderTimes}
           onSave={(med) => {
             onSaveMedication(med);
             setShowMedForm(false);

@@ -121,25 +121,25 @@ export default function App() {
       ).padStart(2, '0')}`;
 
       for (const slot of TIME_SLOTS) {
-        const targetTime = settings.slotReminderTimes[slot.id] || slot.defaultTime;
-        if (currentHHMM !== targetTime) continue;
-
-        const key = `${today}__${slot.id}__${targetTime}`;
-        if (firedRemindersRef.current.has(key)) continue;
-
         const slotMeds = medications.filter((m) => m.active && m.slots.includes(slot.id));
         if (slotMeds.length === 0) continue;
 
-        const untaken = slotMeds.filter(
-          (m) =>
-            !medLogs.some(
-              (l) => l.date === today && l.slot === slot.id && l.medicationId === m.id
-            )
-        );
-        if (untaken.length === 0) continue;
+        const dueUntaken = slotMeds.filter((m) => {
+          const targetTime =
+            m.slotTimes?.[slot.id] || settings.slotReminderTimes[slot.id] || slot.defaultTime;
+          if (currentHHMM !== targetTime) return false;
+          const alreadyTaken = medLogs.some(
+            (l) => l.date === today && l.slot === slot.id && l.medicationId === m.id
+          );
+          return !alreadyTaken;
+        });
+        if (dueUntaken.length === 0) continue;
+
+        const key = `${today}__${slot.id}__${currentHHMM}`;
+        if (firedRemindersRef.current.has(key)) continue;
 
         firedRemindersRef.current.add(key);
-        const msg = `夠鐘食「${slot.label}」藥喇！（${untaken.map((m) => m.name).join('、')}）`;
+        const msg = `夠鐘食「${slot.label}」藥喇！（${dueUntaken.map((m) => m.name).join('、')}）`;
         setActiveReminderBanner(msg);
         if (settings.soundEnabled) {
           playReminderChime();
@@ -358,11 +358,11 @@ export default function App() {
             onToggleMedLog={handleToggleMedLog}
             onCheckInSlot={handleCheckInSlot}
             onUpdateMedLogTime={handleUpdateMedLogTime}
+            onSaveMedication={handleSaveMedication}
             onOpenBPModal={() => {
               setEditingBP(null);
               setShowBPModal(true);
             }}
-            onGoToSettings={() => setActiveTab('settings')}
           />
         )}
 

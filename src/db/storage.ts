@@ -174,23 +174,12 @@ export async function loadAllData(): Promise<{
   bpRecords: BloodPressureRecord[];
   settings: AppSettings;
 }> {
-  let settings = await getSettings();
-  let medications = await getAllMedications();
-  let medLogs = await getAllMedLogs();
-  let bpRecords = await getAllBPRecords();
-
-  // First-time seed with realistic Hong Kong elderly sample data
-  if (!settings.seeded && medications.length === 0 && bpRecords.length === 0) {
-    const seeded = buildSampleData();
-    for (const m of seeded.medications) await saveMedication(m);
-    for (const l of seeded.medLogs) await saveMedLog(l);
-    for (const b of seeded.bpRecords) await saveBPRecord(b);
-    settings = { ...settings, seeded: true };
-    await saveSettings(settings);
-    medications = seeded.medications;
-    medLogs = seeded.medLogs;
-    bpRecords = seeded.bpRecords;
-  }
+  const [settings, medications, medLogs, bpRecords] = await Promise.all([
+    getSettings(),
+    getAllMedications(),
+    getAllMedLogs(),
+    getAllBPRecords(),
+  ]);
 
   return { medications, medLogs, bpRecords, settings };
 }

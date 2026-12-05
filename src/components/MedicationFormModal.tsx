@@ -1,17 +1,19 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Image as ImageIcon, Pill, Trash2, X } from 'lucide-react';
-import { Medication, TIME_SLOTS, TimeSlotId } from '../types/health';
+import { Camera, Clock, Image as ImageIcon, Pill, Trash2, X } from 'lucide-react';
+import { Medication, TIME_SLOTS, TIME_SLOT_MAP, TimeSlotId } from '../types/health';
 import { compressImageFile, generateId } from '../utils/healthHelpers';
 import { SlotIcon } from './SlotIcon';
 
 interface MedicationFormModalProps {
   initialMed?: Medication | null;
+  defaultSlotTimes?: Record<TimeSlotId, string>;
   onSave: (med: Medication) => void;
   onClose: () => void;
 }
 
 export function MedicationFormModal({
   initialMed,
+  defaultSlotTimes,
   onSave,
   onClose,
 }: MedicationFormModalProps) {
@@ -20,6 +22,16 @@ export function MedicationFormModal({
   const [slots, setSlots] = useState<TimeSlotId[]>(
     initialMed?.slots ?? ['morning_after']
   );
+  const [slotTimes, setSlotTimes] = useState<Partial<Record<TimeSlotId, string>>>(() => {
+    const initial: Partial<Record<TimeSlotId, string>> = {};
+    for (const s of TIME_SLOTS) {
+      initial[s.id] =
+        initialMed?.slotTimes?.[s.id] ||
+        defaultSlotTimes?.[s.id] ||
+        s.defaultTime;
+    }
+    return initial;
+  });
   const [notes, setNotes] = useState(initialMed?.notes ?? '');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(
     initialMed?.photoDataUrl
@@ -34,6 +46,10 @@ export function MedicationFormModal({
     setSlots((prev) =>
       prev.includes(slotId) ? prev.filter((s) => s !== slotId) : [...prev, slotId]
     );
+  };
+
+  const handleSlotTimeChange = (slotId: TimeSlotId, value: string) => {
+    setSlotTimes((prev) => ({ ...prev, [slotId]: value }));
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -66,11 +82,16 @@ export function MedicationFormModal({
       setError('請最少揀選一個服用時段');
       return;
     }
+    const selectedSlotTimes: Partial<Record<TimeSlotId, string>> = {};
+    for (const s of slots) {
+      selectedSlotTimes[s] = slotTimes[s] || TIME_SLOT_MAP[s].defaultTime;
+    }
     const med: Medication = {
       id: initialMed?.id ?? generateId('med'),
       name: name.trim(),
       dosage: dosage.trim(),
       slots,
+      slotTimes: selectedSlotTimes,
       notes: notes.trim() || undefined,
       photoDataUrl,
       active: initialMed?.active ?? true,
@@ -225,6 +246,30 @@ export function MedicationFormModal({
                 );
               })}
             </div>
+
+            {/* Per-slot exact intake time pickers */}
+            {slots.length > 0 && (
+              <div className="mt-3 rounded-2xl border-2 border-teal-200 bg-teal-50/60 p-3.5 space-y-2.5">
+                <p className="flex items-center gap-1.5 text-sm font-bold text-teal-950">
+                  <Clock className="w-4 h-4 text-teal-700" />
+                  設定食藥時間（可自行修改）
+                </p>
+                {TIME_SLOTS.filter((s) => slots.includes(s.id)).map((slot) => (
+                  <div
+                    key={slot.id}
+                    className="flex items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 border border-teal-200"
+                  >
+                    <span className="font-bold text-slate-800">{slot.label}</span>
+                    <input
+                      type="time"
+                      value={slotTimes[slot.id] || slot.defaultTime}
+                      onChange={(e) => handleSlotTimeChange(slot.id, e.target.value)}
+                      className="h-11 rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Notes */}
