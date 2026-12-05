@@ -2,6 +2,14 @@ export interface Medication {
   id: string;
   name: string;
   dosage: string;
+  /** 每次服用數量（數值，用於計算總存量，例如 0.5、1、1.5、2） */
+  quantityPerDose?: number;
+  /** 此藥物總存量（選填，例如 30 粒） */
+  totalQuantity?: number;
+  /** 最後設定／補充存量嘅時間 (ISO) */
+  stockUpdatedAt?: string;
+  /** 首次登記日期 (YYYY-MM-DD)，此日期之前不顯示食藥紀錄 */
+  startDate?: string;
   /** 每日服用次數 (1 ~ 6) */
   timesPerDay: number;
   /** 首次服用時間 (HH:mm，例如 "08:00") */
@@ -13,6 +21,7 @@ export interface Medication {
   photoDataUrl?: string;
   notes?: string;
   active: boolean;
+  discontinuedAt?: string;
   createdAt: string;
 }
 

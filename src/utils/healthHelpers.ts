@@ -28,18 +28,101 @@ export interface EffectiveDoseSlot {
 }
 
 /**
+ * 從劑量文字解析每次服用數值（如「半粒」-> 0.5、「1 粒半」-> 1.5、「2 粒」-> 2）
+ */
+export function parseDosageQuantity(dosage: string): number {
+  const s = (dosage || '').trim();
+  if (s === '半粒' || s.startsWith('半')) return 0.5;
+  if (s.includes('1 粒半') || s.includes('1粒半') || s.includes('一粒半')) return 1.5;
+  if (s.includes('2 粒半') || s.includes('2粒半') || s.includes('兩粒半')) return 2.5;
+  const match = s.match(/(\d+(?:\.\d+)?)/);
+  if (match) {
+    const val = parseFloat(match[1]);
+    if (!Number.isNaN(val) && val > 0) return val;
+  }
+  return 1;
+}
+
+export function getMedStartDate(med: Medication): string {
+  if (med.startDate) return med.startDate;
+  if (med.createdAt) {
+    const d = new Date(med.createdAt);
+    if (!Number.isNaN(d.getTime())) return toLocalDateKey(d);
+  }
+  return toLocalDateKey();
+}
+
+export interface MedStockInfo {
+  totalQuantity: number;
+  remaining: number;
+  dailyUsage: number;
+  daysLeft: number;
+  estimatedRunOutDate: string;
+  status: 'ok' | 'low' | 'empty';
+}
+
+/**
+ * 根據藥物總存量、每次劑量、每日次數及已打卡次數，計算剩餘藥量及預計食完日期
+ */
+export function getMedicationStockInfo(
+  med: Medication,
+  allMedLogs: MedLog[]
+): MedStockInfo | null {
+  if (!med.totalQuantity || med.totalQuantity <= 0) return null;
+  const perDose = med.quantityPerDose ?? parseDosageQuantity(med.dosage);
+  const dosesPerDay = med.doseTimes?.length || med.timesPerDay || 1;
+  const dailyUsage = Number((perDose * dosesPerDay).toFixed(2));
+  const sinceTs = new Date(med.stockUpdatedAt || med.createdAt || 0).getTime();
+
+  const takenSinceStock = allMedLogs.filter(
+    (l) => l.medicationId === med.id && new Date(l.takenAt).getTime() >= sinceTs - 60000
+  ).length;
+
+  const remaining = Math.max(0, Number((med.totalQuantity - takenSinceStock * perDose).toFixed(1)));
+  const daysLeft = dailyUsage > 0 ? Math.floor(remaining / dailyUsage) : 0;
+  const estimatedRunOutDate = shiftDateKey(toLocalDateKey(), daysLeft);
+
+  let status: 'ok' | 'low' | 'empty' = 'ok';
+  if (remaining <= 0) {
+    status = 'empty';
+  } else if (daysLeft <= 3 || remaining <= dailyUsage * 3) {
+    status = 'low';
+  }
+
+  return {
+    totalQuantity: med.totalQuantity,
+    remaining,
+    dailyUsage,
+    daysLeft,
+    estimatedRunOutDate,
+    status,
+  };
+}
+
+/**
  * 計算某隻藥喺指定日期嘅實際有效食藥時間表：
- * 若某次因故延遲咗食藥，系統會自動按該藥嘅相隔小時數 (intervalHours) 順延後續未食嘅提醒時間。
- * 例如：原定 12:00 / 16:00 / 20:00（每 4 小時），若第 2 次延至 17:30 先食，第 3 次會自動順延至 21:30。
+ * 1. 若 selectedDate 早於藥物首次登記日 (startDate)，回傳空陣列（不顯示過去未登記前嘅紀錄）。
+ * 2. 若 selectedDate 正好係首次登記日，且某次時間因跨日而早於首次服用時間（例如 23:50 起每 6 小時 -> 05:50、11:50），
+ *    該跨日時段屬於翌日（如 12月6日），不會錯誤顯示喺當日早上。
+ * 3. 若某次因故延遲咗食藥，系統會自動按該藥嘅相隔小時數 (intervalHours) 順延後續未食嘅提醒時間。
  */
 export function getEffectiveDoseSchedule(
   med: Medication,
-  medLogsForDate: MedLog[]
+  medLogsForDate: MedLog[],
+  selectedDate?: string
 ): EffectiveDoseSlot[] {
+  const startDate = getMedStartDate(med);
+  if (selectedDate && selectedDate < startDate) {
+    return [];
+  }
+
   const baseTimes =
     med.doseTimes && med.doseTimes.length > 0
       ? med.doseTimes
       : [med.firstDoseTime || '08:00'];
+  const firstMin = hhmmToMinutes(med.firstDoseTime || baseTimes[0] || '08:00');
+  const isStartDate = Boolean(selectedDate && selectedDate === startDate);
+
   const intervalMin = Math.max(
     30,
     Math.round((med.intervalHours || getDefaultIntervalHours(baseTimes.length)) * 60)
@@ -58,6 +141,12 @@ export function getEffectiveDoseSchedule(
   for (let i = 0; i < baseTimes.length; i++) {
     const originalTime = baseTimes[i] || '08:00';
     const baseMin = hhmmToMinutes(originalTime);
+
+    // 首次登記當日：若後續時段因跨過午夜而小於首次服用時間（例如 23:50 -> 05:50），屬於翌日而非當日早上
+    if (isStartDate && i > 0 && baseMin < firstMin) {
+      continue;
+    }
+
     const log = logByIndex.get(i);
 
     if (log) {
@@ -78,7 +167,6 @@ export function getEffectiveDoseSchedule(
         log,
       });
 
-      // 若實際食藥時間遲過原定時間，後續次數必須最少相隔 intervalMin
       if (takenMin > baseMin) {
         minNextTimeMin = takenMin + intervalMin;
       } else if (minNextTimeMin !== null && takenMin > effectiveMin) {

@@ -16,13 +16,20 @@ import {
 import {
   AppSettings,
   BackupPayload,
+  MedLog,
   Medication,
 } from '../types/health';
-import { playReminderChime, toLocalDateKey } from '../utils/healthHelpers';
+import {
+  formatDateHK,
+  getMedicationStockInfo,
+  playReminderChime,
+  toLocalDateKey,
+} from '../utils/healthHelpers';
 import { MedicationFormModal } from './MedicationFormModal';
 
 interface SettingsTabProps {
   medications: Medication[];
+  medLogs: MedLog[];
   settings: AppSettings;
   canInstallPWA: boolean;
   onPromptInstallPWA: () => void;
@@ -37,6 +44,7 @@ interface SettingsTabProps {
 
 export function SettingsTab({
   medications,
+  medLogs,
   settings,
   canInstallPWA,
   onPromptInstallPWA,
@@ -179,71 +187,125 @@ export function SettingsTab({
           </div>
         ) : (
           <div className="space-y-3">
-            {medications.map((med) => (
-              <div
-                key={med.id}
-                className="flex items-center gap-3.5 rounded-3xl border-2 border-slate-200 bg-white p-4 shadow-xs"
-              >
-                {med.photoDataUrl ? (
-                  <img
-                    src={med.photoDataUrl}
-                    alt={med.name}
-                    className="h-18 w-18 shrink-0 rounded-2xl object-cover border border-slate-200"
-                  />
-                ) : (
-                  <div className="flex h-18 w-18 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-teal-700 border border-slate-200">
-                    <Pill className="w-8 h-8" />
-                  </div>
-                )}
+            {medications
+              .filter((m) => m.active)
+              .map((med) => {
+                const stock = getMedicationStockInfo(med, medLogs);
+                return (
+                  <div
+                    key={med.id}
+                    className="flex items-center gap-3.5 rounded-3xl border-2 border-slate-200 bg-white p-4 shadow-xs"
+                  >
+                    {med.photoDataUrl ? (
+                      <img
+                        src={med.photoDataUrl}
+                        alt={med.name}
+                        className="h-18 w-18 shrink-0 rounded-2xl object-cover border border-slate-200"
+                      />
+                    ) : (
+                      <div className="flex h-18 w-18 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-teal-700 border border-slate-200">
+                        <Pill className="w-8 h-8" />
+                      </div>
+                    )}
 
-                <div className="min-w-0 flex-1">
-                  <p className="text-lg font-extrabold text-slate-900 leading-snug">{med.name}</p>
-                  <p className="text-sm font-bold text-teal-800 mt-0.5">
-                    劑量：{med.dosage} · 每日 {med.timesPerDay} 次
-                  </p>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {med.doseTimes.map((t, idx) => (
-                      <span
-                        key={`${t}-${idx}`}
-                        className="inline-flex items-center gap-1 rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 text-xs font-bold text-teal-900"
+                    <div className="min-w-0 flex-1">
+                      <p className="text-lg font-extrabold text-slate-900 leading-snug">{med.name}</p>
+                      <p className="text-sm font-bold text-teal-800 mt-0.5">
+                        劑量：{med.dosage} · 每日 {med.timesPerDay} 次
+                      </p>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {med.doseTimes.map((t, idx) => (
+                          <span
+                            key={`${t}-${idx}`}
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-50 border border-teal-200 px-2 py-0.5 text-xs font-bold text-teal-900"
+                          >
+                            <Clock className="w-3 h-3" />
+                            {t}
+                          </span>
+                        ))}
+                      </div>
+                      {stock && (
+                        <p
+                          className={`mt-1.5 inline-block rounded-lg px-2 py-0.5 text-xs font-bold ${
+                            stock.status === 'empty'
+                              ? 'bg-red-100 text-red-900'
+                              : stock.status === 'low'
+                                ? 'bg-amber-100 text-amber-950'
+                                : 'bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {stock.status === 'empty'
+                            ? '存量已食完（0 粒）'
+                            : `剩餘約 ${stock.remaining} 粒 · 預計 ${formatDateHK(stock.estimatedRunOutDate)} 食完`}
+                        </p>
+                      )}
+                      {med.notes && (
+                        <p className="mt-1 text-xs text-slate-500 line-clamp-2">{med.notes}</p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingMed(med);
+                          setShowMedForm(true);
+                        }}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 active:bg-slate-200"
+                        aria-label={`修改 ${med.name}`}
                       >
-                        <Clock className="w-3 h-3" />
-                        {t}
-                      </span>
-                    ))}
+                        <Pencil className="w-5 h-5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`確定要刪除「${med.name}」？`)) {
+                            onDeleteMedication(med.id);
+                          }
+                        }}
+                        className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-700 active:bg-red-100"
+                        aria-label={`刪除 ${med.name}`}
+                      >
+                        <Trash2 className="w-5 h-5" />
+                      </button>
+                    </div>
                   </div>
-                  {med.notes && (
-                    <p className="mt-1 text-xs text-slate-500 line-clamp-2">{med.notes}</p>
-                  )}
-                </div>
+                );
+              })}
 
-                <div className="flex flex-col gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingMed(med);
-                      setShowMedForm(true);
-                    }}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-700 active:bg-slate-200"
-                    aria-label={`修改 ${med.name}`}
-                  >
-                    <Pencil className="w-5 h-5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (window.confirm(`確定要刪除「${med.name}」？`)) {
-                        onDeleteMedication(med.id);
-                      }
-                    }}
-                    className="flex h-11 w-11 items-center justify-center rounded-xl bg-red-50 text-red-700 active:bg-red-100"
-                    aria-label={`刪除 ${med.name}`}
-                  >
-                    <Trash2 className="w-5 h-5" />
-                  </button>
-                </div>
+            {/* Discontinued Medications Section */}
+            {medications.some((m) => !m.active) && (
+              <div className="rounded-3xl border border-slate-200 bg-slate-100/80 p-4 space-y-2.5">
+                <p className="text-sm font-bold text-slate-600">已停用藥物（醫生無再配）</p>
+                {medications
+                  .filter((m) => !m.active)
+                  .map((med) => (
+                    <div
+                      key={med.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl bg-white px-3.5 py-2.5 border border-slate-200"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-bold text-slate-600 line-through">{med.name}</p>
+                        <p className="text-xs text-slate-500">劑量：{med.dosage}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveMedication({
+                            ...med,
+                            active: true,
+                            discontinuedAt: undefined,
+                          });
+                          showToast(`已重新啟用「${med.name}」`);
+                        }}
+                        className="shrink-0 rounded-xl bg-teal-50 border border-teal-300 px-3 py-1.5 text-xs font-bold text-teal-800"
+                      >
+                        重新啟用
+                      </button>
+                    </div>
+                  ))}
               </div>
-            ))}
+            )}
           </div>
         )}
       </section>

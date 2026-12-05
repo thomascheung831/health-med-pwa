@@ -123,7 +123,7 @@ export default function App() {
       const dueUntaken: Array<{ med: Medication; doseIndex: number }> = [];
       for (const med of medications) {
         if (!med.active) continue;
-        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs);
+        const effectiveSchedule = getEffectiveDoseSchedule(med, todayLogs, today);
         for (const slot of effectiveSchedule) {
           if (slot.log || slot.isNextDay) continue;
           if (slot.effectiveTime === currentHHMM) {
@@ -378,6 +378,7 @@ export default function App() {
         {activeTab === 'settings' && (
           <SettingsTab
             medications={medications}
+            medLogs={medLogs}
             settings={settings}
             canInstallPWA={Boolean(installPrompt)}
             onPromptInstallPWA={handlePromptInstallPWA}

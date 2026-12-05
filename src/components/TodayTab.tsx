@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BellRing,
   Camera,
   Check,
@@ -10,19 +11,24 @@ import {
   ChevronUp,
   Clock,
   Layers,
+  PackagePlus,
   Pencil,
   Pill,
   Plus,
   RotateCcw,
+  StopCircle,
   X,
 } from 'lucide-react';
 import { MedLog, Medication } from '../types/health';
 import {
   EffectiveDoseSlot,
+  MedStockInfo,
   formatDateHK,
   formatTimeHHMM,
   getClockPeriodLabel,
   getEffectiveDoseSchedule,
+  getMedStartDate,
+  getMedicationStockInfo,
   shiftDateKey,
   toLocalDateKey,
 } from '../utils/healthHelpers';
@@ -73,33 +79,77 @@ export function TodayTab({
     existingLog?: MedLog;
     timeValue: string;
   } | null>(null);
+  const [refillTarget, setRefillTarget] = useState<{
+    med: Medication;
+    remaining: number;
+    addedQty: string;
+  } | null>(null);
 
   const isToday = selectedDate === todayKey;
+  const isFuture = selectedDate > todayKey;
   const activeMeds = useMemo(() => medications.filter((m) => m.active), [medications]);
+
+  // Earliest allowed date: cannot navigate earlier than first medication registration date
+  const earliestAllowedDate = useMemo(() => {
+    const candidates: string[] = [todayKey];
+    for (const m of medications) {
+      candidates.push(getMedStartDate(m));
+    }
+    for (const l of medLogs) {
+      if (l.date) candidates.push(l.date);
+    }
+    candidates.sort();
+    return candidates[0] || todayKey;
+  }, [medications, medLogs, todayKey]);
+
+  const canGoPrev = selectedDate > earliestAllowedDate;
+  const maxFutureDate = shiftDateKey(todayKey, 30);
+  const canGoNext = selectedDate < maxFutureDate;
 
   const logsForSelectedDate = useMemo(
     () => medLogs.filter((l) => l.date === selectedDate),
     [medLogs, selectedDate]
   );
 
-  // Per-medication effective schedules (automatically cascading delayed doses!)
+  // Stock info map for all active meds
+  const stockMap = useMemo(() => {
+    const map = new Map<string, MedStockInfo>();
+    for (const med of activeMeds) {
+      const info = getMedicationStockInfo(med, medLogs);
+      if (info) map.set(med.id, info);
+    }
+    return map;
+  }, [activeMeds, medLogs]);
+
+  const lowStockAlerts = useMemo(() => {
+    return activeMeds
+      .map((med) => ({ med, stock: stockMap.get(med.id) }))
+      .filter((x): x is { med: Medication; stock: MedStockInfo } =>
+        Boolean(x.stock && (x.stock.status === 'low' || x.stock.status === 'empty'))
+      );
+  }, [activeMeds, stockMap]);
+
+  // Per-medication effective schedules for selectedDate (respecting startDate & midnight wrap)
   const medSchedules = useMemo(() => {
-    return activeMeds.map((med) => {
-      const doses = getEffectiveDoseSchedule(med, logsForSelectedDate);
-      const takenCount = doses.filter((d) => Boolean(d.log)).length;
-      const nextUntaken = doses.find((d) => !d.log) ?? null;
-      const hasRescheduled = doses.some((d) => !d.log && d.isRescheduled);
-      return {
-        med,
-        doses,
-        takenCount,
-        totalCount: doses.length,
-        allTaken: doses.length > 0 && takenCount === doses.length,
-        nextUntaken,
-        hasRescheduled,
-      };
-    });
-  }, [activeMeds, logsForSelectedDate]);
+    return activeMeds
+      .map((med) => {
+        const doses = getEffectiveDoseSchedule(med, logsForSelectedDate, selectedDate);
+        const takenCount = doses.filter((d) => Boolean(d.log)).length;
+        const nextUntaken = doses.find((d) => !d.log) ?? null;
+        const hasRescheduled = doses.some((d) => !d.log && d.isRescheduled);
+        return {
+          med,
+          doses,
+          takenCount,
+          totalCount: doses.length,
+          allTaken: doses.length > 0 && takenCount === doses.length,
+          nextUntaken,
+          hasRescheduled,
+          stock: stockMap.get(med.id) ?? null,
+        };
+      })
+      .filter((m) => m.doses.length > 0);
+  }, [activeMeds, logsForSelectedDate, selectedDate, stockMap]);
 
   // Chronological time groups (grouped by effectiveTime + isNextDay)
   const timeGroups = useMemo(() => {
@@ -206,8 +256,13 @@ export function TodayTab({
       <div className="flex items-center justify-between rounded-2xl bg-white p-3 shadow-sm border border-slate-200">
         <button
           type="button"
-          onClick={() => setSelectedDate((d) => shiftDateKey(d, -1))}
-          className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-800 active:bg-slate-200"
+          onClick={() => canGoPrev && setSelectedDate((d) => shiftDateKey(d, -1))}
+          disabled={!canGoPrev}
+          className={`flex h-12 w-12 items-center justify-center rounded-xl ${
+            !canGoPrev
+              ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
+              : 'bg-slate-100 text-slate-800 active:bg-slate-200'
+          }`}
           aria-label="前一日"
         >
           <ChevronLeft className="w-7 h-7" />
@@ -216,7 +271,7 @@ export function TodayTab({
         <div className="text-center">
           <div className="flex items-center justify-center gap-2">
             <span className="text-lg font-bold text-slate-900">
-              {isToday ? '今日' : '補登 / 查看'} · {formatDateHK(selectedDate)}
+              {isToday ? '今日' : isFuture ? '未來排程' : '補登 / 查看'} · {formatDateHK(selectedDate)}
             </span>
           </div>
           {!isToday && (
@@ -233,10 +288,10 @@ export function TodayTab({
 
         <button
           type="button"
-          onClick={() => setSelectedDate((d) => shiftDateKey(d, 1))}
-          disabled={isToday}
+          onClick={() => canGoNext && setSelectedDate((d) => shiftDateKey(d, 1))}
+          disabled={!canGoNext}
           className={`flex h-12 w-12 items-center justify-center rounded-xl ${
-            isToday
+            !canGoNext
               ? 'bg-slate-50 text-slate-300 cursor-not-allowed'
               : 'bg-slate-100 text-slate-800 active:bg-slate-200'
           }`}
@@ -245,6 +300,95 @@ export function TodayTab({
           <ChevronRight className="w-7 h-7" />
         </button>
       </div>
+
+      {/* Low-Stock / Run-Out Refill or Discontinue Alerts */}
+      {lowStockAlerts.length > 0 && (
+        <div className="space-y-3">
+          {lowStockAlerts.map(({ med, stock }) => {
+            const isEmpty = stock.status === 'empty';
+            return (
+              <div
+                key={med.id}
+                className={`rounded-3xl border-2 p-4 shadow-sm space-y-3 ${
+                  isEmpty
+                    ? 'border-red-400 bg-red-50'
+                    : 'border-amber-400 bg-amber-50'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white ${
+                      isEmpty ? 'bg-red-600' : 'bg-amber-500'
+                    }`}
+                  >
+                    <AlertTriangle className="w-6 h-6" />
+                  </div>
+                  <div className="flex-1">
+                    <p
+                      className={`font-extrabold text-lg ${
+                        isEmpty ? 'text-red-950' : 'text-amber-950'
+                      }`}
+                    >
+                      {isEmpty
+                        ? `「${med.name}」已經食完喇！`
+                        : `「${med.name}」快將食完！`}
+                    </p>
+                    <p
+                      className={`text-sm font-semibold mt-0.5 ${
+                        isEmpty ? 'text-red-900' : 'text-amber-900'
+                      }`}
+                    >
+                      {isEmpty
+                        ? `存量已用盡（每日需食 ${stock.dailyUsage} 粒）。`
+                        : `剩餘約 ${stock.remaining} 粒（每日 ${stock.dailyUsage} 粒），預計 ${formatDateHK(stock.estimatedRunOutDate)} 食完。`}
+                    </p>
+                    <p className="text-sm text-slate-800 mt-1.5 font-medium">
+                      請問呢隻藥覆診時有冇再攞到？定係醫生／醫院無再配、已經唔使再食？
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRefillTarget({
+                        med,
+                        remaining: stock.remaining,
+                        addedQty: String(med.totalQuantity || 30),
+                      })
+                    }
+                    className="flex h-13 items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 font-bold text-white shadow-xs active:bg-teal-800"
+                  >
+                    <PackagePlus className="w-5 h-5" />
+                    覆診已攞新藥（補充數量）
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          `確定將「${med.name}」標記為醫生已停藥？（之後唔會再提醒食呢隻藥，過往食藥紀錄仍會保留）`
+                        )
+                      ) {
+                        onSaveMedication({
+                          ...med,
+                          active: false,
+                          discontinuedAt: new Date().toISOString(),
+                        });
+                      }
+                    }}
+                    className="flex h-13 items-center justify-center gap-2 rounded-2xl border-2 border-slate-400 bg-white px-4 font-bold text-slate-800 active:bg-slate-100"
+                  >
+                    <StopCircle className="w-5 h-5 text-red-600" />
+                    醫生無再配（已停藥）
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Due / Overdue Reminder Alert */}
       {dueGroupsToday.length > 0 && (
@@ -432,7 +576,7 @@ export function TodayTab({
                   </div>
 
                   {/* One-tap Check-in Big Button for this Time Group */}
-                  {!allTaken && (
+                  {!allTaken && !isFuture && (
                     <div className="px-4 pt-4">
                       <button
                         type="button"
@@ -881,6 +1025,84 @@ export function TodayTab({
                 className="h-13 flex-[1.5] rounded-2xl bg-teal-700 font-bold text-white"
               >
                 確認儲存
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Refill Stock Modal */}
+      {refillTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl space-y-4">
+            <h3 className="text-xl font-bold text-slate-900">覆診補充新藥數量</h3>
+            <p className="text-base text-slate-700">
+              藥物：<span className="font-bold">{refillTarget.med.name}</span>
+              <br />
+              現時剩餘：<span className="font-bold">{refillTarget.remaining} 粒</span>
+            </p>
+            <div>
+              <label className="block text-sm font-bold text-slate-700 mb-2">
+                今次新攞到幾多粒？
+              </label>
+              <div className="flex flex-wrap gap-2 mb-2.5">
+                {[14, 28, 30, 60, 90].map((qty) => (
+                  <button
+                    key={qty}
+                    type="button"
+                    onClick={() =>
+                      setRefillTarget({ ...refillTarget, addedQty: String(qty) })
+                    }
+                    className={`h-11 rounded-xl border-2 px-3 text-sm font-bold ${
+                      refillTarget.addedQty === String(qty)
+                        ? 'border-teal-700 bg-teal-700 text-white'
+                        : 'border-slate-300 bg-white text-slate-700'
+                    }`}
+                  >
+                    +{qty} 粒
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="1"
+                value={refillTarget.addedQty}
+                onChange={(e) =>
+                  setRefillTarget({ ...refillTarget, addedQty: e.target.value })
+                }
+                className="h-14 w-full rounded-2xl border-2 border-slate-300 px-4 text-xl font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+              />
+            </div>
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setRefillTarget(null)}
+                className="h-13 flex-1 rounded-2xl border-2 border-slate-300 font-bold text-slate-700"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const addNum = Number(refillTarget.addedQty);
+                  if (!addNum || addNum <= 0) return;
+                  const newTotal = Number((refillTarget.remaining + addNum).toFixed(1));
+                  onSaveMedication({
+                    ...refillTarget.med,
+                    totalQuantity: newTotal,
+                    stockUpdatedAt: new Date().toISOString(),
+                    active: true,
+                  });
+                  setRefillTarget(null);
+                }}
+                className="h-13 flex-[1.5] rounded-2xl bg-teal-700 font-bold text-white"
+              >
+                確認補充
               </button>
             </div>
           </div>

@@ -4,9 +4,13 @@ import { Medication } from '../types/health';
 import {
   calculateDoseTimes,
   compressImageFile,
+  formatDateHK,
   generateId,
   getCurrentTimeHHMM,
   getDefaultIntervalHours,
+  parseDosageQuantity,
+  shiftDateKey,
+  toLocalDateKey,
 } from '../utils/healthHelpers';
 
 interface MedicationFormModalProps {
@@ -25,6 +29,7 @@ const DOSAGE_OPTIONS = [
   '5ml（1 匙）',
   '10ml（2 匙）',
 ];
+const STOCK_PRESETS = [14, 28, 30, 60, 90];
 const FREQUENCY_OPTIONS = [1, 2, 3, 4, 5, 6];
 const INTERVAL_OPTIONS = [
   { hours: 3, label: '每 3 小時' },
@@ -55,6 +60,9 @@ export function MedicationFormModal({
     initialMed?.doseTimes?.length
       ? initialMed.doseTimes
       : calculateDoseTimes(defaultNowTime, 1, 24)
+  );
+  const [totalQuantityStr, setTotalQuantityStr] = useState<string>(
+    initialMed?.totalQuantity ? String(initialMed.totalQuantity) : ''
   );
   const [notes, setNotes] = useState(initialMed?.notes ?? '');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(
@@ -121,10 +129,23 @@ export function MedicationFormModal({
       return;
     }
     const cleanedTimes = doseTimes.map((t) => t || firstDoseTime || '08:00');
+    const parsedTotal = totalQuantityStr.trim() ? Number(totalQuantityStr) : undefined;
+    const validTotal =
+      parsedTotal && !Number.isNaN(parsedTotal) && parsedTotal > 0 ? parsedTotal : undefined;
+    const stockChanged = validTotal !== initialMed?.totalQuantity;
+
     const med: Medication = {
       id: initialMed?.id ?? generateId('med'),
       name: name.trim(),
       dosage: dosage.trim(),
+      quantityPerDose: parseDosageQuantity(dosage),
+      totalQuantity: validTotal,
+      stockUpdatedAt: validTotal
+        ? stockChanged || !initialMed?.stockUpdatedAt
+          ? new Date().toISOString()
+          : initialMed.stockUpdatedAt
+        : undefined,
+      startDate: initialMed?.startDate ?? toLocalDateKey(),
       timesPerDay,
       firstDoseTime: cleanedTimes[0] || firstDoseTime || '08:00',
       intervalHours,
@@ -132,6 +153,7 @@ export function MedicationFormModal({
       notes: notes.trim() || undefined,
       photoDataUrl,
       active: initialMed?.active ?? true,
+      discontinuedAt: initialMed?.discontinuedAt,
       createdAt: initialMed?.createdAt ?? new Date().toISOString(),
     };
     onSave(med);
@@ -394,6 +416,64 @@ export function MedicationFormModal({
                 ))}
               </div>
             </div>
+          </div>
+
+          {/* Optional Total Stock Quantity */}
+          <div className="rounded-2xl border-2 border-slate-200 bg-slate-50 p-4 space-y-3">
+            <div>
+              <label className="block font-bold text-slate-800">
+                藥物總數量（粒／包）{' '}
+                <span className="text-sm font-normal text-slate-500">（選填，快食完時會自動提醒）</span>
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setTotalQuantityStr('')}
+                className={`h-11 rounded-xl border-2 px-3 text-sm font-bold transition ${
+                  !totalQuantityStr
+                    ? 'border-slate-700 bg-slate-800 text-white'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                不設定
+              </button>
+              {STOCK_PRESETS.map((qty) => (
+                <button
+                  key={qty}
+                  type="button"
+                  onClick={() => setTotalQuantityStr(String(qty))}
+                  className={`h-11 rounded-xl border-2 px-3 text-sm font-bold transition ${
+                    totalQuantityStr === String(qty)
+                      ? 'border-teal-700 bg-teal-700 text-white'
+                      : 'border-slate-300 bg-white text-slate-700'
+                  }`}
+                >
+                  {qty} 粒
+                </button>
+              ))}
+            </div>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="1"
+              step="0.5"
+              value={totalQuantityStr}
+              onChange={(e) => setTotalQuantityStr(e.target.value)}
+              placeholder="或自行輸入總粒數（例如：45）"
+              className="h-13 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 text-base font-bold text-slate-900 focus:border-teal-600 focus:outline-none"
+            />
+            {Number(totalQuantityStr) > 0 && (() => {
+              const perDose = parseDosageQuantity(dosage);
+              const daily = Number((perDose * timesPerDay).toFixed(1));
+              const days = daily > 0 ? Math.floor(Number(totalQuantityStr) / daily) : 0;
+              const runOut = shiftDateKey(toLocalDateKey(), days);
+              return (
+                <p className="rounded-xl bg-teal-50 border border-teal-200 px-3 py-2 text-sm font-bold text-teal-900">
+                  每日共需 {daily} 粒，預計可食約 {days} 日（約 {formatDateHK(runOut)} 食完）
+                </p>
+              );
+            })()}
           </div>
 
           {/* Notes */}
